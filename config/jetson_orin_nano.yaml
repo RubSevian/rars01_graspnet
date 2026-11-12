@@ -8,7 +8,7 @@ camera:
   sdk_config_path: null # null: XML из установленного pyorbbecsdk; создаётся временная копия.
 
 detection:
-  conf_threshold: 0.25 # Тестовый порог YOLO, согласован оператором 2026-10-23.
+  conf_threshold: 0.60 # Порог drone повышен оператором 2026-11-12 для отсечения слабых детекций.
 
 yolo:
   worker_timeout_s: 30.0 # Отдельный YOLO-процесс: бюджет одного запроса, как исходный GraspNet worker; не TTL кадра.
@@ -208,7 +208,7 @@ go2_mission:
     observations: 5
     confirmation_frames: 2
     # Минимальная уверенность YOLO для класса object_class.
-    confidence: 0.25 # Тест: совпадает с detection.conf_threshold.
+    confidence: 0.60 # Подтверждение цели использует тот же порог, что detection.conf_threshold.
     # Допустимое смещение центра цели между кадрами одной попытки, пиксели.
     max_center_shift_px: 35
     # Срок ограниченного поиска, включая переходы, расчёт геометрии и наблюдения, с.
