@@ -58,7 +58,7 @@ def compute_fk(model, q, frame_name=None):
         raise ValueError(f"Unknown frame: {frame_name}")
     data = model.createData()
     pin.forwardKinematics(model, data, q)
-    pin.updateFramePlacements(model, data)
+    pin.updateFramePlacement(model, data, frame)
     pose = data.oMf[frame]
     return pose.translation.copy(), pose.rotation.copy(), pose.homogeneous.copy()
 
@@ -77,7 +77,7 @@ def _clamp(model, q):
 
 def _error(model, data, frame, q, target):
     pin.forwardKinematics(model, data, q)
-    pin.updateFramePlacements(model, data)
+    pin.updateFramePlacement(model, data, frame)
     error = pin.log6(data.oMf[frame].inverse() * target).vector
     return float(np.linalg.norm(error)), error
 

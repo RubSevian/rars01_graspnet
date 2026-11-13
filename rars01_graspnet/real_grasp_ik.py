@@ -284,6 +284,18 @@ class IkChecker:
         )
 
 
+    def _bounded_jacobian(self, target, q, data, scale):
+        """Derivative of [world translation error, log(R_target.T R_current)]."""
+        import pinocchio as pin
+        if self.cancel_check is not None:self.cancel_check()
+        full=self._pad_q_for_model(self._model,q,self._n)
+        pin.computeJointJacobians(self._model,data,full)
+        pin.updateFramePlacement(self._model,data,self._end_frame_id)
+        pose=data.oMf[self._end_frame_id]
+        local=pin.getFrameJacobian(self._model,data,self._end_frame_id,pin.LOCAL)[:,:self._n]
+        return np.vstack((pose.rotation@local[:3],
+                          pin.Jlog3(target.rotation.T@pose.rotation)@local[3:]))/scale[:,None]
+
     def _solve_bounded(self, target, seeds, record):
         """Bounded, tolerance-normalized fallback; cancellation runs on every FK.
 
@@ -317,7 +329,7 @@ class IkChecker:
                 evaluations += 1
                 full = self._pad_q_for_model(self._model, q, self._n)
                 pin.forwardKinematics(self._model, data, full)
-                pin.updateFramePlacements(self._model, data)
+                pin.updateFramePlacement(self._model, data, self._end_frame_id)
                 pose = data.oMf[self._end_frame_id]
                 error = np.r_[pose.translation - target.translation,
                               pin.log3(target.rotation.T @ pose.rotation)]
@@ -337,6 +349,7 @@ class IkChecker:
 
             try:
                 fit = least_squares(residual, seed, bounds=(self._lower, self._upper),
+                                    jac=lambda q:self._bounded_jacobian(target,q,data,scale),
                                     method="trf", max_nfev=500,
                                     ftol=1e-12, xtol=1e-12, gtol=1e-12)
             except Exception as error:

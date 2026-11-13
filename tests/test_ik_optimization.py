@@ -15,6 +15,20 @@ def checker():
                           get_state=lambda **kw: (np.zeros(6), np.zeros(6)))
     return IkChecker(arm)
 
+
+def test_bounded_analytic_jacobian_matches_independent_central_difference():
+    c=checker();rng=np.random.default_rng(19);data=c._model.createData()
+    scale=np.r_[np.full(3,.004),np.full(3,np.deg2rad(7.5))]
+    for _ in range(64):
+        q=rng.uniform(c._lower+.01,c._upper-.01)
+        target=pin.SE3(pin.exp3(rng.normal(size=3)),rng.normal(size=3))
+        def residual(x):
+            p,r,_=compute_fk(c._model,np.r_[x,0.,0.])
+            return np.r_[p-target.translation,pin.log3(target.rotation.T@r)]/scale
+        eps=1e-6
+        numeric=np.column_stack([(residual(q+np.eye(6)[j]*eps)-residual(q-np.eye(6)[j]*eps))/(2*eps) for j in range(6)])
+        np.testing.assert_allclose(c._bounded_jacobian(target,q,data,scale),numeric,rtol=2e-5,atol=2e-5)
+
 def test_cache_uses_exact_target_and_seed_and_resets():
     c=checker(); logs=[];c.begin_operation(logs)
     q=np.array([.2,1.,.8,-.3,.1,-.4]);p,r,_=compute_fk(c._model,np.r_[q,0.,0.])
