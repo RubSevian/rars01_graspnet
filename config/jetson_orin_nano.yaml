@@ -66,6 +66,7 @@ go2_mission:
     grasp_generation_budget_s: null # Общий таймер отключён; максимум 3 генерации, worker timeout, свежесть и отмена сохраняются.
     # Число вычислительных потоков perception/BLAS/OpenCV; наследуется GraspNet worker.
     inference_nice: 5 # Linux nice только вычислительного потока/его GraspNet child; ROS callbacks и FIFO20 не меняются. 0 — прежний приоритет.
+    collision_process: true # Тот же плотный Collision.check в отдельном CPU-процессе; свежесть/отмена/дедлайны остаются у planning.
     cpu_threads: 1 # perception/BLAS/OpenCV; inherited by spawned GraspNet worker
     grasp_debug_enabled: true # Один сменный снимок GraspNet до/после фильтров для grasp_viewer.
     grasp_full_diagnostics: false # true: пересылать pre_bbox/bbox массивы; mission использует только grasps.
@@ -173,7 +174,11 @@ go2_mission:
       # RPY преобразования, рад; существующее значение сохранено.
       rpy_rad: [0.0, 0.000002585055555393012, 0.0]
     # Допустимый временной разброс coherent снимка базы/руки/ног, с.
-    max_state_skew_s: 0.05
+    max_state_skew_s: 0.05 # Текущая сцена перед движением и привязка часов: до 50 мс.
+    camera_joint_skew_s: 0.15 # Только исторические положения суставов относительно кадра.
+    camera_body_window_s: 0.2 # По 200 мс до/после кадра; реальные опорные позы, без экстраполяции.
+    camera_body_translation_m: 0.015 # До 15 мм изменения оценки между опорными позами.
+    camera_body_rotation_rad: 0.03490658503988659 # До 2 градусов изменения между опорами кадра.
     leg_state_transport: native_batch # C++ наблюдатель сохраняет реальные q и время callback; raw — прежний Python LowState callback.
     leg_collector_period_ms: 20 # Период доставки пачки в Python; частота приёма LowState не ограничивается.
     leg_collector_capacity: 512 # Максимум ожидающих измерений; переполнения видны в health, stamps не обновляются.
@@ -181,6 +186,8 @@ go2_mission:
     arm_feedback_max_age_s: 0.50 # Свежесть руки для сцены; watchdog контроллера остаётся отдельным.
     odometry_buffer_size: 512 # Внутренняя ограниченная история измерений для exact odometry/TF pairing.
     scene_receive_depth: 32 # DDS-очередь odometry/TF, отдельно от истории; максимум сообщений за callback.
+    scene_pair_batch_size: 32 # Сохранять промежуточные согласованные пары, в порядке измерения.
+    scene_pair_batch_budget_s: 0.01 # После очередной пары отдать executor; не ждать будущий TF.
     odometry_history_s: 2.0 # Срок хранения; допуск свежести сцены берётся из NAV YAML.
     tf_index_enabled: true # Индекс реально полученных TF; false возвращает поиск по истории.
     tf_lookup_attempts_per_tick: 8 # Ограничение проверок подходящих пар за один tick.
@@ -259,7 +266,12 @@ go2_mission:
     # Все позиционные движения: лимиты приводов; только joint1 поиска ограничен отдельно.
     # Срок актуальности статусов и новых команд mission, с.
     heartbeat_ttl_s: 0.25
+    compute_request_max_age_s: 1.0 # Максимальный возраст разового запроса при приёме; не пауза и не TTL сцены.
     compute_acceptance_timeout_s: 2.0 # Только подтверждение приёма; не бюджет IK и не TTL измерений. Без повторной отправки движения.
+    publisher_check_period_s: 0.1 # Кэш графа для telemetry; при compute проверка дополнительно выполняется сразу.
+    publisher_check_max_age_s: 0.5 # Просроченный кэш блокирует готовность/новые расчёты.
+    coordinator_publisher_check_period_s: 0.1 # Согласовано 15.11: запрос графа в таймере, не в каждом callback.
+    coordinator_publisher_check_max_age_s: 1.0 # Согласовано 15.11: просроченный кэш не разрешает новые действия.
     arm_r3_status_ttl_s: 0.5 # Свежесть R3 для разрешения движения руки; не watchdog RL.
     nav_readiness_ttl_s: 0.5 # Только NAV readiness для руки; R3/feedback/watchdog без изменений.
     mission_health_ttl_s: 0.5 # Jetson Mission lease only; not STM32 watchdog
