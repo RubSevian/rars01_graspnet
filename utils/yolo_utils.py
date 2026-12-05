@@ -115,6 +115,7 @@ def load_yolo(
             "custom_classes": custom_classes,
         }
     )
+    yolo_opts.update({key: yolo_cfg[key] for key in ('imgsz', 'retina_masks') if key in yolo_cfg})
     return model, yolo_opts
 
 
@@ -237,8 +238,10 @@ def detect_objects(
     color_bgr: np.ndarray,
     yolo_opts: dict[str, Any],
 ) -> tuple[list[Any], list[YoloDetection]]:
+    extra = {key: yolo_opts[key] for key in ('imgsz', 'retina_masks') if key in yolo_opts}
     results = model.predict(
         color_bgr,
+        **extra,
         verbose=False,
         device=yolo_opts.get("device", "cpu"),
         conf=float(yolo_opts.get("conf", 0.25)),
