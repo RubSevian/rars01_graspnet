@@ -1,5 +1,12 @@
 # RARS01 GraspNet
 
+> Для полного комплекса на Jetson: [INSTALL](../../docs/installation/INSTALL.md)
+> и [README_START](../../README_START.md). Используется общий venv
+> `.venvs/perception/venv` в корне sim2real. Ниже описан также самостоятельный
+> desktop-проект руки: его Python 3.10/uv sync и отдельный grasp.py не являются
+> способом запуска полной миссии Go2. Второй SDK-клиент/камеру рядом с миссией
+> не запускать.
+
 Рабочий проект захвата объектов роботом RARS01 с камерой Orbbec Gemini 336,
 YOLOE и GraspNet. Камера установлена на руке; положение камеры относительно
 `End_link` определяется eye-in-hand калибровкой ArUco без изменения URDF.
