@@ -104,16 +104,20 @@ def solve_ik(model, data, end_frame_id, target, q_init,
     observe()
     if norm < params.tolerance:
         return IKResult(q[:n], True, norm, 0, "initial_converged")
+    # The model and the SE(3) residual dimensions are fixed during one solve.
+    lower_limit = np.where(np.isfinite(model.lowerPositionLimit), model.lowerPositionLimit, 0.0)
+    upper_limit = np.where(np.isfinite(model.upperPositionLimit), model.upperPositionLimit, 0.0)
+    diagonal = np.diag_indices(error.size)
     for iteration in range(params.max_iter):
         if cancel_check is not None:
             cancel_check()
         pin.computeJointJacobians(model, data, q)
         jacobian = pin.getFrameJacobian(model, data, end_frame_id, pin.LOCAL)
         matrix = jacobian @ jacobian.T
-        matrix[np.diag_indices_from(matrix)] += params.damping * max(1.0, norm * 10.0)
+        matrix[diagonal] += params.damping * max(1.0, norm * 10.0)
         step = params.step_size * jacobian.T @ np.linalg.solve(matrix, error)
         for alpha in (1.0, 0.5, 0.25, 0.125):
-            candidate = _clamp(model, pin.integrate(model, q, alpha * step))
+            candidate = np.minimum(np.maximum(pin.integrate(model, q, alpha * step), lower_limit), upper_limit)
             new_norm, new_error = _error(model, data, end_frame_id, candidate, target)
             if new_norm < norm:
                 q, norm, error = candidate, new_norm, new_error
