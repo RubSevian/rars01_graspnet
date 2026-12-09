@@ -1,3 +1,5 @@
+## @file test_graspnet_roi.py
+# @brief CPU tests of local inference / full collision separation.
 """CPU tests of local inference / full collision separation."""
 import ast
 from pathlib import Path
@@ -7,6 +9,7 @@ import pytest
 from rars01_graspnet.graspnet_roi import inference_region, validate_roi, sample_target_balanced
 
 
+## @brief Verify invalid configuration.
 def test_invalid_configuration():
     for opts in ({'enabled':1}, {'margin_m':0}, {'margin_m':float('nan')},
                  {'lower_quantile':.99,'upper_quantile':.01},
@@ -15,6 +18,7 @@ def test_invalid_configuration():
         with pytest.raises(ValueError): validate_roi(opts)
 
 
+## @brief Verify missing or wrong mask is explicit error.
 def test_missing_or_wrong_mask_is_explicit_error():
     points=np.array([[0,0,.7],[.4,0,.7]])
     valid=np.ones((1,2),bool)
@@ -24,14 +28,23 @@ def test_missing_or_wrong_mask_is_explicit_error():
             inference_region(points,valid,mask,source,{'enabled':True})
 
 
+## @brief Verify production preprocessing crops only network input.
 def test_production_preprocessing_crops_only_network_input():
     import cv2
     path=Path(__file__).resolve().parents[1]/'utils/graspnet_utils.py'
     fn=next(n for n in ast.parse(path.read_text()).body if isinstance(n,ast.FunctionDef) and n.name=='build_end_points')
     fn.returns=None
     for arg in [*fn.args.args,*fn.args.kwonlyargs]:arg.annotation=None
+    ## @brief Provide the synthetic `__init__`, `cuda` interface for graspnet roi regressions.
     class Tensor:
+        ## @brief Initialize test production preprocessing crops only network input.Tensor with
+        #   stored `a`.
+        # @param a NumPy array retained as the fake tensor's backing storage.
         def __init__(self,a):self.a=a
+        ## @brief Return the backing NumPy array instead of transferring this fake tensor to CUDA.
+        # @param kwargs Unused compatibility argument accepted to match the existing callback,
+        #   adapter or regression-fixture signature.
+        # @return The stored `a` value.
         def cuda(self,**kwargs):return self.a
     points=np.array([[[0,0,.7],[.05,0,.7],[.4,0,.7]]],dtype=np.float32)
     scope=dict(np=np,cv2=cv2,torch=types.SimpleNamespace(from_numpy=Tensor),
@@ -59,6 +72,7 @@ def test_production_preprocessing_crops_only_network_input():
     assert np.max(ep['point_clouds'][0,:,0])==points[0,2,0]
 
 
+## @brief Verify balanced sampling preserves quota without duplicates.
 def test_balanced_sampling_preserves_quota_without_duplicates():
     target=np.zeros(100,bool);target[:30]=True
     indices,audit=sample_target_balanced(np.arange(100),target,40,.5)
@@ -67,6 +81,8 @@ def test_balanced_sampling_preserves_quota_without_duplicates():
     assert not audit['target_quota_limited']
 
 
+## @brief Verify sparse pool caps quota and reports actual fraction.
+# @param foreground_count Value supplied to `min`.
 @pytest.mark.parametrize('foreground_count', [3, 99, 100])
 def test_sparse_pool_caps_quota_and_reports_actual_fraction(foreground_count):
     target=np.arange(100)<foreground_count
@@ -76,6 +92,7 @@ def test_sparse_pool_caps_quota_and_reports_actual_fraction(foreground_count):
     assert audit['target_quota_limited']
 
 
+## @brief Verify tiny pool covers observed points before padding.
 def test_tiny_pool_covers_observed_points_before_padding():
     target=np.array([True,False,False])
     indices,audit=sample_target_balanced(np.arange(3),target,20,.5)
@@ -83,11 +100,13 @@ def test_tiny_pool_covers_observed_points_before_padding():
     assert audit['sampled_unique_points']==3 and audit['target_quota_limited']
 
 
+## @brief Verify no target is explicit error.
 def test_no_target_is_explicit_error():
     with pytest.raises(ValueError,match='NO_TARGET_POINTS'):
         sample_target_balanced(np.arange(3),np.zeros(3,bool),2,.5)
 
 
+## @brief Verify saved drone sampling matches three validated ik inputs.
 def test_saved_drone_sampling_matches_three_validated_ik_inputs():
     root=Path(__file__).resolve().parents[3]
     saved=root/'runtime/analysis/grasp_20261030_1523'
@@ -105,6 +124,7 @@ def test_saved_drone_sampling_matches_three_validated_ik_inputs():
         assert audit['sampled_target_points']==10000 and not audit['target_quota_limited']
 
 
+## @brief Verify saved banana region matches offline experiment.
 def test_saved_banana_region_matches_offline_experiment():
     root=Path(__file__).resolve().parents[3]
     frame=root/'docs/figures/last_three_runs_20261025/frame.npz'

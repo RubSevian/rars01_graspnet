@@ -1,7 +1,15 @@
+## @file graspnet_box_filter.py
+# @brief Configured SDK box approximation, without changing its occupancy criterion.
 """Configured SDK box approximation, without changing its occupancy criterion."""
 import numpy as np
 
 
+## @brief Force the experimental opening, preserving raw network output separately.
+# @param grasps Decoded N-by-17 candidate rows adjusted to the configured native collision-box
+#   geometry.
+# @param options Validated native box dimensions and maximum approach opening in metres.
+# @return Tuple containing `result`, `changed`.
+# @throws ValueError Raised with `'Expected finite Nx17 grasps'`.
 def prepare_candidates(grasps, options):
     """Force the experimental opening, preserving raw network output separately."""
     result = np.asarray(grasps).copy()
@@ -12,6 +20,16 @@ def prepare_candidates(grasps, options):
     return result, changed
 
 
+## @brief Use the existing SDK detector in small batches; height is filter-only.
+# @param detector Native model-free detector whose finger dimensions are set before bounded
+#   collision batches.
+# @param group_type Native grasp-group constructor used for the bounded detector batch.
+# @param grasps Decoded N-by-17 candidate rows checked against observed points using the native
+#   boxes.
+# @param options Validated finger length/thickness/height and approach distance for native box
+#   collision.
+# @param threshold Configured collision/qualification threshold consumed by the existing detector.
+# @return Result of `np.asarray(rejected, dtype=bool)`.
 def detect_boxes(detector, group_type, grasps, options, threshold):
     """Use the existing SDK detector in small batches; height is filter-only.
 

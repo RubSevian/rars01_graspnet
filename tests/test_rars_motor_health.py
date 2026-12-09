@@ -1,3 +1,5 @@
+## @file test_rars_motor_health.py
+# @brief Exercise offline regressions for rars motor health.
 from types import SimpleNamespace
 import threading
 
@@ -7,10 +9,17 @@ import pytest
 from drivers.robot.grasp_driver import RarsArmAdapter
 
 
+## @brief Provide the synthetic `__init__`, `try_read_joint_state`, `communication_status` interface
+#   for rars motor health regressions.
 class _SdkArm:
+    ## @brief Initialize Sdk Arm with stored `_statuses`.
+    # @param statuses Per-motor native status codes supplied to the health-check fixture.
     def __init__(self, statuses):
         self._statuses = statuses
 
+    ## @brief Return valid zero-valued motor measurements carrying the requested raw status bytes.
+    # @return Result of `SimpleNamespace(position=[0.0] * 7, velocity=[0.0] * 7, torque=[0.0] * 7,
+    #   valid=[True] * 7, error=self._statuses)`.
     def try_read_joint_state(self):
         return SimpleNamespace(
             position=[0.0] * 7,
@@ -20,10 +29,16 @@ class _SdkArm:
             error=self._statuses,
         )
 
+    ## @brief Report clear synthetic host and STM32 watchdog states.
+    # @return Result of `SimpleNamespace(watchdog_tripped=False, stm32_watchdog_tripped=False)`.
     def communication_status(self):
         return SimpleNamespace(watchdog_tripped=False, stm32_watchdog_tripped=False)
 
 
+## @brief Build a disconnected adapter fixture with controlled bounds and synthetic SDK motor
+#   status.
+# @param statuses Per-motor native status codes supplied to the health-check fixture.
+# @return `arm`.
 def _adapter(statuses):
     arm = RarsArmAdapter.__new__(RarsArmAdapter)
     arm._sdk_arm = _SdkArm(statuses)
@@ -42,6 +57,7 @@ def _adapter(statuses):
     return arm
 
 
+## @brief Verify motor fault status stops feedback processing.
 def test_motor_fault_status_stops_feedback_processing():
     arm = _adapter([1, 1, 10, 1, 1, 1, 1])
 
@@ -49,6 +65,7 @@ def test_motor_fault_status_stops_feedback_processing():
         arm._poll_feedback()
 
 
+## @brief Verify motor becoming disabled after green is detected.
 def test_motor_becoming_disabled_after_green_is_detected():
     arm = _adapter([1] * 7)
     assert arm._poll_feedback()

@@ -1,3 +1,5 @@
+## @file contracts.py
+# @brief Transport-neutral data contracts designed to map cleanly to ROS 2 messages.
 """Transport-neutral data contracts designed to map cleanly to ROS 2 messages."""
 from __future__ import annotations
 
@@ -7,6 +9,7 @@ from typing import Optional
 import numpy as np
 
 
+## @brief Identify a sample by its original timestamp, coordinate frame and sequence number.
 @dataclass(frozen=True)
 class Header:
     stamp_ns: int
@@ -14,6 +17,7 @@ class Header:
     sequence: int = 0
 
 
+## @brief Carry camera intrinsic/distortion arrays and their calibrated pixel-grid dimensions.
 @dataclass(frozen=True)
 class CameraIntrinsics:
     K: np.ndarray
@@ -22,6 +26,7 @@ class CameraIntrinsics:
     height: int
 
 
+## @brief Carry one original RGB-D capture with BGR color, millimetre depth and matching intrinsics.
 @dataclass(frozen=True)
 class RgbdFrame:
     header: Header
@@ -30,6 +35,8 @@ class RgbdFrame:
     intrinsics: CameraIntrinsics
 
 
+## @brief Carry named motor positions, velocities, efforts, validity, errors and available
+#   temperatures.
 @dataclass(frozen=True)
 class RobotState:
     header: Header
@@ -43,6 +50,7 @@ class RobotState:
     rotor_temperature: np.ndarray
 
 
+## @brief Carry a stamped image detection with optional original-grid mask and metric camera center.
 @dataclass(frozen=True)
 class Detection2D:
     header: Header
@@ -53,12 +61,14 @@ class Detection2D:
     center_xyz_m: Optional[np.ndarray] = None
 
 
+## @brief Store a metric translation and rotation matrix in the owning sample's declared frame.
 @dataclass(frozen=True)
 class Pose:
     position_m: np.ndarray
     rotation: np.ndarray
 
 
+## @brief Carry one stamped grasp pose, network score and metric inner-jaw opening.
 @dataclass(frozen=True)
 class GraspCandidate:
     header: Header

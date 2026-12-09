@@ -1,8 +1,11 @@
+## @file test_grasp_end_link_transform.py
+# @brief Exercise offline regressions for grasp end link transform.
 import numpy as np
 
 from utils.transforms import transform_graspnet_grasp_to_end_link_base_with_retreat
 
 
+## @brief Verify graspnet depth places end link at virtual finger front edge.
 def test_graspnet_depth_places_end_link_at_virtual_finger_front_edge():
     grasp_translation = np.array([0.10, -0.02, 0.30])
     # The jaw centre is intentionally behind End_link and must not shift TCP.
@@ -25,6 +28,7 @@ def test_graspnet_depth_places_end_link_at_virtual_finger_front_edge():
     np.testing.assert_allclose(retreat[:3], [0.08, -0.02, 0.30])
 
 
+## @brief Verify end link positive x is graspnet approach axis after rotation.
 def test_end_link_positive_x_is_graspnet_approach_axis_after_rotation():
     angle = np.pi / 2.0
     R_grasp = np.array(
@@ -43,6 +47,7 @@ def test_end_link_positive_x_is_graspnet_approach_axis_after_rotation():
     np.testing.assert_allclose(grasp[3:], [0.0, 0.0, np.pi / 2.0], atol=1e-12)
 
 
+## @brief Verify end link axis convention must preserve graspnet x.
 def test_end_link_axis_convention_must_preserve_graspnet_x():
     T_grasp_End_link = np.eye(4)
     T_grasp_End_link[:3, :3] = np.diag([-1.0, 1.0, -1.0])

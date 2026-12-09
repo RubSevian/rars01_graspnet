@@ -1,3 +1,5 @@
+## @file ik.py
+# @brief Deterministic offline 6D IK helpers; this module has no robot transport.
 """Deterministic offline 6D IK helpers; this module has no robot transport."""
 from __future__ import annotations
 
@@ -8,6 +10,7 @@ from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
 
+## @brief Report multi-start IK joints, metric/angular errors and the number of successful starts.
 @dataclass(frozen=True)
 class IKSolution:
     joints: np.ndarray
@@ -17,6 +20,12 @@ class IKSolution:
     success: bool
 
 
+## @brief Back away opposite GraspNet's +X approach axis.
+# @param T_grasp_base Homogeneous transform mapping grasp coordinates into base coordinates;
+#   translation is in metres.
+# @param distance_m Requested geometric separation in metres.
+# @return `transform` with declared type np.ndarray.
+# @throws ValueError Raised with `'Pre-grasp distance must be positive'`.
 def pregrasp_transform(T_grasp_base: np.ndarray, distance_m: float) -> np.ndarray:
     """Back away opposite GraspNet's +X approach axis."""
     transform = _rigid_transform(T_grasp_base).copy()
@@ -26,11 +35,37 @@ def pregrasp_transform(T_grasp_base: np.ndarray, distance_m: float) -> np.ndarra
     return transform
 
 
+## @brief Solve T_grasp_base = T_tcp_base @ T_grasp_tcp for T_tcp_base.
+# @param T_grasp_base Homogeneous transform mapping grasp coordinates into base coordinates;
+#   translation is in metres.
+# @param T_grasp_tcp Homogeneous transform mapping grasp coordinates into tcp coordinates;
+#   translation is in metres.
+# @return `_rigid_transform(T_grasp_base) @ np.linalg.inv(_rigid_transform(T_grasp_tcp))` with
+#   declared type np.ndarray.
 def tcp_target_from_grasp(T_grasp_base: np.ndarray, T_grasp_tcp: np.ndarray) -> np.ndarray:
     """Solve T_grasp_base = T_tcp_base @ T_grasp_tcp for T_tcp_base."""
     return _rigid_transform(T_grasp_base) @ np.linalg.inv(_rigid_transform(T_grasp_tcp))
 
 
+## @brief Multi-start bounded least-squares IK using the project's URDF FK.
+# @param kinematics Configured URDF FK model exposing six arm-joint bounds and forward pose
+#   evaluation.
+# @param target Target value/pose in the frame and model order declared by this operation.
+# @param reference Joint-angle reference in radians used to prefer a continuous IK branch.
+# @param joint_margin_rad Required margin inside each joint bound in radians.
+# @param random_starts Number of additional deterministic random joint seeds attempted by bounded
+#   IK.
+# @param position_tolerance_m Maximum qualified Cartesian position residual in metres.
+# @param rotation_tolerance_deg Maximum qualified orientation residual in degrees.
+# @param joint_regularization Weight of the reference-posture residual relative to scaled Cartesian
+#   pose error.
+# @param random_seed Seed used for reproducible random IK initial configurations.
+# @return IKSolution with the best retained six-arm-joint configuration in radians, position error
+#   in metres, rotation error in degrees, successful-start count and admission flag; unreachable
+#   targets retain a failed solution.
+# @throws ValueError Raised with `'Joint margin removes the available joint range'`.
+# @throws ValueError Raised with `'Joint regularization must be non-negative'`.
+# @throws RuntimeError Raised with `'IK optimizer did not produce a candidate'`.
 def solve_pose_ik(kinematics, target: np.ndarray, reference, *,
                   joint_margin_rad: float = 0.05, random_starts: int = 32,
                   position_tolerance_m: float = 0.002,
@@ -53,6 +88,11 @@ def solve_pose_ik(kinematics, target: np.ndarray, reference, *,
     accepted: list[tuple[float, np.ndarray, float, float]] = []
     best_failure = None
 
+    ## @brief Combine scaled position, orientation and reference-posture errors for bounded
+    #   least-squares IK.
+    # @param q Joint configuration used by the kinematic/command calculation, in the configured
+    #   joint order.
+    # @return Result of `np.concatenate((position, rotation, posture))` as np.ndarray.
     def residual(q: np.ndarray) -> np.ndarray:
         actual = kinematics.forward(q)
         position = (actual[:3, 3] - target[:3, 3]) / 0.005
@@ -93,6 +133,12 @@ def solve_pose_ik(kinematics, target: np.ndarray, reference, *,
     )
 
 
+## @brief Validate a finite homogeneous transform and project its rotation onto a proper orthogonal
+#   matrix.
+# @param value Finite 4-by-4 homogeneous transform whose rotation is projected onto SO(3).
+# @return Independent finite (4, 4) homogeneous transform with its rotation projected onto SO(3).
+# @throws ValueError Raised with `'Transform contains NaN or infinity'`.
+# @throws ValueError Raised with `'Invalid homogeneous transform bottom row'`.
 def _rigid_transform(value: np.ndarray) -> np.ndarray:
     transform = np.asarray(value, dtype=np.float64).reshape(4, 4).copy()
     if not np.all(np.isfinite(transform)):

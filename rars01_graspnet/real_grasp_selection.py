@@ -1,3 +1,5 @@
+## @file real_grasp_selection.py
+# @brief Executable candidate selection shared with the real GUI; no SDK ownership.
 """Executable candidate selection shared with the real GUI; no SDK ownership.
 
 Soft geometry/accuracy/timing ranking; transforms and hard IK/collision admission remain unchanged.
@@ -12,6 +14,8 @@ from rars01_graspnet.real_grasp_ik import IkChecker, IkSolution, _plan_cartesian
 from rars01_graspnet.grasp_selection import normalized_grasp_costs, joint_limit_cost, motion_cost, best_validated_candidate, candidate_cost_terms
 _PARALLEL_FLIP_X = np.diag([1., -1., -1.])
 
+## @brief Retain an executable grasp with admitted poses, joint routes, orientation branch and
+#   ranking costs.
 @dataclass(frozen=True)
 class ExecutableGrasp:
     grasp: Grasp
@@ -29,6 +33,11 @@ class ExecutableGrasp:
     cost: float = float("inf")
 
 
+## @brief Copy candidates, optionally apply geometric NMS and sort by network score.
+# @param grasps GraspGroup copied before optional NMS and descending score ranking.
+# @param apply_nms Whether to suppress geometrically redundant grasp candidates before score
+#   ranking.
+# @return `ranked` with declared type GraspGroup.
 def _rank_grasps(grasps: GraspGroup, apply_nms: bool = True) -> GraspGroup:
     ranked = GraspGroup(grasps.grasp_group_array.copy())
     if apply_nms and len(ranked) > 1:
@@ -37,6 +46,11 @@ def _rank_grasps(grasps: GraspGroup, apply_nms: bool = True) -> GraspGroup:
     return ranked
 
 
+## @brief Return the same parallel-jaw grasp with the transverse axes reversed.
+# @param grasp Network grasp whose equivalent parallel-jaw orientation is constructed.
+# @return Result of `Grasp(float(grasp.score), float(grasp.width), float(grasp.height),
+#   float(grasp.depth), rotation, np.asarray(grasp.translation, dtype=np.float64),
+#   int(grasp.object_id))` as Grasp.
 def _parallel_flip_grasp(grasp: Grasp) -> Grasp:
     """Return the same parallel-jaw grasp with the transverse axes reversed."""
     rotation = np.asarray(grasp.rotation_matrix, dtype=np.float64) @ _PARALLEL_FLIP_X
@@ -51,10 +65,19 @@ def _parallel_flip_grasp(grasp: Grasp) -> Grasp:
     )
 
 
+## @brief Require the pose translation to meet the configured base-frame Z floor.
+# @param pose6d Base-frame pose as XYZ metres followed by RPY radians.
+# @param min_z Minimum permitted base-frame pose height in metres.
+# @return Boolean result of `float(pose6d[2]) >= float(min_z)`.
 def _pose_z_ok(pose6d: tuple[float, ...], min_z: float) -> bool:
     return float(pose6d[2]) >= float(min_z)
 
 
+## @brief Apply a base-frame translation offset while preserving the pose orientation.
+# @param pose6d Base-frame pose as XYZ metres followed by RPY radians; its orientation is
+#   preserved.
+# @param offset_base_m Offset base m in metres in the operation declared coordinate frame.
+# @return Result of `tuple((float(value) for value in pose))` as tuple[float, ...].
 def _translate_pose(
     pose6d: tuple[float, ...], offset_base_m: np.ndarray
 ) -> tuple[float, ...]:
@@ -63,6 +86,57 @@ def _translate_pose(
     return tuple(float(value) for value in pose)
 
 
+## @brief Select an admitted grasp after orientation, height, IK, route and collision qualification.
+# @param ik_checker Prepared checker supplying measured joints, effective bounds and admitted route
+#   solves.
+# @param grasp_driver Existing robot/gripper adapter supplying measured state and configured
+#   TCP/jaw geometry.
+# @param grasps Ranked network GraspGroup candidates in the capture camera frame.
+# @param T_cam2base Homogeneous transform mapping cam coordinates into base coordinates;
+#   translation is in metres.
+# @param pregrasp_offset_m Pregrasp offset m in metres in the operation declared coordinate frame.
+# @param retreat_offset_m Retreat offset m in metres in the operation declared coordinate frame.
+# @param insertion_depth_m Insertion depth m in metres in the operation declared coordinate frame.
+# @param max_grasp_depth_m Max grasp depth m in metres in the operation declared coordinate frame.
+# @param min_base_z_m Min base z m in metres in the operation declared coordinate frame.
+# @param min_jaw_z_m Min jaw z m in metres in the operation declared coordinate frame.
+# @param robot_backend Selected robot convention used for TCP conversion and backend-specific
+#   admission.
+# @param allow_parallel_flip Whether the equivalent 180-degree parallel-jaw orientation may be
+#   considered.
+# @param apply_nms Whether to suppress geometrically redundant grasp candidates before score
+#   ranking.
+# @param position_compensation_base_m Position compensation base m in metres in the operation
+#   declared coordinate frame.
+# @param candidate_limit Maximum number of ranked network candidates considered for executable
+#   admission.
+# @param cartesian_ik_cfg Cartesian approach/retreat sampling and IK continuity/error admission
+#   configuration.
+# @param candidate_selection_cfg Explicit normalized grasp, joint, motion and optional geometry
+#   cost weights.
+# @param path_validator Optional admission callback for the complete candidate trajectory.
+# @param rejection_diagnostics Optional mutable record receiving explicit candidate rejection
+#   reasons.
+# @param local_height_filters_enabled Whether the existing local base/jaw minimum-height filters
+#   are applied.
+# @param cancel_check Cancellation predicate checked during the bounded planning/inference
+#   operation.
+# @param selection_metrics Optional mutable counters receiving input, NMS and candidate-limit
+#   evidence.
+# @param candidate_diagnostics Optional mutable audit mapping receiving ranked rows and both
+#   orientation decisions.
+# @param verbose Whether to emit the existing human-readable operation diagnostics.
+# @param max_grasp_width_m Max grasp width m in metres in the operation declared coordinate frame.
+# @param target_shape_camera Measured visible-target shape/PCA evidence in camera coordinates.
+# @param ranking_robot Robot motion/rate/velocity configuration used only for route-time ranking
+#   features.
+# @param retreat_speed_scale Positive speed multiplier no greater than one for retreat/return
+#   segments.
+# @param target_center_base Qualified visible-target centroid/radius evidence in the arm base
+#   frame.
+# @return ExecutableGrasp carrying the best admitted branch and complete joint routes, or None if
+#   no candidate passes every required admission stage.
+# @throws ValueError Raised with `'local_height_filters_enabled must be boolean'`.
 def _select_executable_grasp(
     ik_checker: IkChecker,
     grasp_driver: GraspDriver,
@@ -94,10 +168,16 @@ def _select_executable_grasp(
     retreat_speed_scale=1.,
     target_center_base=None,
 ) -> Optional[ExecutableGrasp]:
+    ## @brief Emit the current operation diagnostic message.
+    # @param args Positional arguments forwarded to print.
     def report(*args):
         if verbose:print(*args)
     if type(local_height_filters_enabled) is not bool:
         raise ValueError("local_height_filters_enabled must be boolean")
+    ## @brief Retain the explicit candidate rejection reason and associated diagnostics.
+    # @param reason Explicit status/rejection reason retained in diagnostics.
+    # @param parameters Additional candidate/orientation diagnostic fields attached to the explicit
+    #   rejection reason.
     def reject(reason, **parameters):
         if rejection_diagnostics is not None:
             rejection_diagnostics.append(dict(reason=reason, **parameters))

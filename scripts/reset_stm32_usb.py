@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file reset_stm32_usb.py
+# @brief Re-enumerate only the RARS01 STM32 USB CDC device.
 """Re-enumerate only the RARS01 STM32 USB CDC device.
 
 This deliberately resets the STM32 (VID:PID 0483:5740), not the whole Jetson
@@ -18,6 +20,10 @@ STM32_VENDOR_ID = "0483"
 STM32_PRODUCT_ID = "5740"
 
 
+## @brief Read a lowercase ASCII sysfs attribute, returning an empty string on an OS read failure.
+# @param path Input/output filesystem path used by the operation.
+# @return Depending on the accepted/rejected branch:
+#   `path.read_text(encoding='ascii').strip().lower(...)`, `''`.
 def _read_text(path: Path) -> str:
     try:
         return path.read_text(encoding="ascii").strip().lower()
@@ -25,6 +31,8 @@ def _read_text(path: Path) -> str:
         return ""
 
 
+## @brief Find authorized USB devices matching the configured STM32 vendor and product IDs.
+# @return Result of `sorted(found)` as list[Path].
 def _find_stm32() -> list[Path]:
     found: list[Path] = []
     for device in USB_DEVICES.iterdir():
@@ -37,10 +45,17 @@ def _find_stm32() -> list[Path]:
     return sorted(found)
 
 
+## @brief List ACM terminal names beneath one matching USB device.
+# @param device Matching STM32 sysfs USB device directory whose ACM terminals are enumerated.
+# @return Result of `sorted((path.name for path in device.glob('**/ttyACM*')))` as list[str].
 def _tty_names(device: Path) -> list[str]:
     return sorted(path.name for path in device.glob("**/ttyACM*"))
 
 
+## @brief Wait within a monotonic timeout for the device's ACM terminals to reappear in /dev.
+# @param device Matching STM32 sysfs USB device directory whose ACM terminals must reappear.
+# @param timeout_s Maximum wait/age in seconds for this explicit operation.
+# @return Depending on the accepted/rejected branch: `names`, `[]`.
 def _wait_for_tty(device: Path, timeout_s: float) -> list[str]:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
@@ -51,6 +66,10 @@ def _wait_for_tty(device: Path, timeout_s: float) -> list[str]:
     return []
 
 
+## @brief Discover the single configured STM32 device and optionally reset its USB authorization
+#   under explicit execution.
+# @return Depending on the accepted/rejected branch: `1`, `0`.
+# @details Invokes `authorized.write_text` on the owned/configured resources.
 def main() -> int:
     parser = argparse.ArgumentParser(description="Reset only the RARS01 STM32 USB CDC device")
     parser.add_argument("--execute", action="store_true", help="perform the USB reset")

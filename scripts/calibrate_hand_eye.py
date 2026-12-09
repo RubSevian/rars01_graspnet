@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file calibrate_hand_eye.py
+# @brief Interactive eye-in-hand calibration without modifying the URDF.
 """Interactive eye-in-hand calibration without modifying the URDF."""
 from __future__ import annotations
 
@@ -16,6 +18,15 @@ from rars01_graspnet.kinematics import RarsKinematics
 from rars01_graspnet.robot import robot_from_config
 
 
+## @brief Collect explicit ArUco/FK pairs or solve saved eye-in-hand samples under the selected CLI
+#   mode.
+# @details Invokes `robot.enable` on the owned/configured resources.
+# @throws RuntimeError Raised with `'--capture-once requires real hardware feedback, not
+#   --joints'`.
+# @throws RuntimeError Raised with `'--capture-once requires explicit --enable-feedback'`.
+# @throws RuntimeError Raised with `'RARS01 provides no feedback while disabled. Hardware
+#   calibration requires --enable-feedback and controlled robot motion; do not move enabled joints by
+#   hand.'`.
 def main() -> None:
     parser = argparse.ArgumentParser(description="RARS01 eye-in-hand calibration by ArUco")
     parser.add_argument("--config")
@@ -114,12 +125,27 @@ def main() -> None:
     cv2.destroyAllWindows()
 
 
+## @brief Load recorded hand-eye pairs and pass them to the configured calibration solver.
+# @param sample_path NPZ file containing recorded paired hand-eye calibration samples.
+# @param config Configuration mapping governing this component; values are validated by the owning
+#   loader.
+# @param calibration_config Hand-eye sample-count, solver-method and result-output settings.
 def _solve_saved(sample_path: Path, config: dict, calibration_config: dict) -> None:
     samples = load_samples(sample_path)
     print(f"Loaded {len(samples)} samples from {sample_path}")
     _solve_arrays(list(samples.T_tcp_base), list(samples.T_marker_camera), config, calibration_config)
 
 
+## @brief Require enough paired observations, solve calibration, save its residuals and print the
+#   result.
+# @param tcp_samples Ordered homogeneous TCP-to-base transforms paired with marker observations.
+# @param marker_samples Ordered homogeneous marker-to-camera transforms paired with robot
+#   observations.
+# @param config Configuration mapping governing this component; values are validated by the owning
+#   loader.
+# @param calibration_config Hand-eye sample-count, solver-method and result-output settings.
+# @details Invokes `save` on the owned/configured resources.
+# @throws RuntimeError Raised with `f'Need at least {minimum} samples, got {len(tcp_samples)}'`.
 def _solve_arrays(tcp_samples: list[np.ndarray], marker_samples: list[np.ndarray],
                   config: dict, calibration_config: dict) -> None:
     minimum = int(calibration_config.get("minimum_samples", 10))
@@ -135,17 +161,28 @@ def _solve_arrays(tcp_samples: list[np.ndarray], marker_samples: list[np.ndarray
           f"{result.rotation_rms_deg:.2f} deg")
 
 
+## @brief Only for checking FK/UI without connecting hardware.
 class _FixedJoints:
     """Only for checking FK/UI without connecting hardware."""
+    ## @brief Retain explicit offline joint angles for calibration FK without robot feedback.
+    # @param joints Explicit offline/debug arm joint angles in radians retained without hardware
+    #   access.
     def __init__(self, joints):
         self.joints = np.asarray(joints, dtype=np.float64)
 
+    ## @brief Read the measured arm joints in the configured kinematic order.
+    # @return The stored `joints` value.
     def current_joints(self):
         return self.joints
 
+    ## @brief Enter the offline fixed-joint calibration context without opening hardware.
+    # @return This component instance for context-managed use.
     def __enter__(self):
         return self
 
+    ## @brief Exit the offline fixed-joint calibration context without hardware cleanup.
+    # @param _ Unused compatibility argument accepted to match the existing callback, adapter or
+    #   regression-fixture signature.
     def __exit__(self, *_):
         return None
 

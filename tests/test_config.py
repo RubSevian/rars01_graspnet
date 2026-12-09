@@ -1,3 +1,5 @@
+## @file test_config.py
+# @brief Exercise offline regressions for config.
 from pathlib import Path
 
 from rars01_graspnet.camera import camera_from_config
@@ -6,6 +8,7 @@ from rars01_graspnet.robot import robot_from_config
 from utils.camera_utils import load_config as load_script_config
 
 
+## @brief Verify jetson config inherits robot and overrides memory profile.
 def test_jetson_config_inherits_robot_and_overrides_memory_profile():
     root = Path(__file__).resolve().parents[1]
     config = load_config(root / "config" / "jetson_orin_nano.yaml")
@@ -48,12 +51,14 @@ def test_jetson_config_inherits_robot_and_overrides_memory_profile():
     assert config["graspnet"]["top_k"] == 20
 
 
+## @brief Verify grasp script config loader follows jetson extends.
 def test_grasp_script_config_loader_follows_jetson_extends():
     root = Path(__file__).resolve().parents[1]
     config = load_script_config(root / "config" / "jetson_orin_nano.yaml")
     assert config["camera"]["type"] == "orbbec_gemini2"
 
 
+## @brief Verify camera adapter accepts project color dimension names.
 def test_camera_adapter_accepts_project_color_dimension_names():
     root = Path(__file__).resolve().parents[1]
     camera = camera_from_config(load_config(root / "config" / "jetson_orin_nano.yaml"))
@@ -61,6 +66,7 @@ def test_camera_adapter_accepts_project_color_dimension_names():
     assert (camera.width, camera.height, camera.fps) == (1280, 720, 30)
 
 
+## @brief Verify jetson robot kinematics uses nested rars01 settings.
 def test_jetson_robot_kinematics_uses_nested_rars01_settings():
     root = Path(__file__).resolve().parents[1]
     urdf, base_frame, tcp_frame = robot_kinematics_config(
@@ -72,12 +78,19 @@ def test_jetson_robot_kinematics_uses_nested_rars01_settings():
     assert tcp_frame == "End_link"
 
 
+## @brief Verify jetson robot config is accepted by hardware adapter.
+# @param monkeypatch Object exposing `setattr` used by this operation.
 def test_jetson_robot_config_is_accepted_by_hardware_adapter(monkeypatch):
     root = Path(__file__).resolve().parents[1]
     config = load_config(root / "config" / "jetson_orin_nano.yaml")
     captured = {}
 
+    ## @brief Provide the synthetic `__init__` interface for config regressions.
     class FakeRobot:
+        ## @brief Initialize test jetson robot config is accepted by hardware adapter.Fake Robot for
+        #   the declared component contract.
+        # @param args Captured positional robot-constructor arguments for later schema assertions.
+        # @param kwargs Captured keyword robot-constructor arguments for later schema assertions.
         def __init__(self, *args, **kwargs):
             captured["args"] = args
             captured["kwargs"] = kwargs
@@ -89,16 +102,29 @@ def test_jetson_robot_config_is_accepted_by_hardware_adapter(monkeypatch):
     assert captured["kwargs"]["position_kp"] == [70.0, 120.0, 120.0, 50.0, 20.0, 20.0, 20.0]
 
 
+## @brief Verify robot adapter adds configured sdk path.
+# @param monkeypatch Object exposing `setattr` used by this operation.
 def test_robot_adapter_adds_configured_sdk_path(monkeypatch):
     root = Path(__file__).resolve().parents[1]
     config = load_config(root / "config" / "jetson_orin_nano.yaml")
     added = []
 
+    ## @brief Provide the synthetic `insert` interface for config regressions.
     class FakePath(list):
+        ## @brief Record synthetic module-path insertions for configured SDK-directory assertions.
+        # @param index Zero-based index into the configured sequence/model slots.
+        # @param value SDK import-directory string inserted into the synthetic Python module path.
         def insert(self, index, value):
             added.append((index, value))
 
+    ## @brief Provide the synthetic `__init__` interface for config regressions.
     class FakeRobot:
+        ## @brief Initialize test robot adapter adds configured sdk path.Fake Robot for the declared
+        #   component contract.
+        # @param _args Unused compatibility argument accepted to match the existing callback,
+        #   adapter or regression-fixture signature.
+        # @param _kwargs Unused compatibility argument accepted to match the existing callback,
+        #   adapter or regression-fixture signature.
         def __init__(self, *_args, **_kwargs):
             pass
 

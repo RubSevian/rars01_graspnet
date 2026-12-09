@@ -1,3 +1,5 @@
+## @file camera.py
+# @brief Manage aligned RGB-D capture with original camera timestamps.
 from __future__ import annotations
 
 import time
@@ -9,9 +11,18 @@ import numpy as np
 from .contracts import CameraIntrinsics, Header, RgbdFrame
 
 
+## @brief Own an explicit aligned Orbbec RGB-D pipeline with original acquisition metadata.
 class OrbbecCamera:
     """Small Orbbec SDK v2 adapter returning depth aligned to the RGB image."""
 
+    ## @brief Retain requested RGB-D profiles, alignment and original-frame sequence/timing state.
+    # @param width Image width in pixels.
+    # @param height Image height in pixels.
+    # @param fps Requested camera acquisition frequency in frames per second.
+    # @param timeout_ms Maximum operation wait in milliseconds.
+    # @param frame_id Coordinate-frame identifier attached to the captured/output measurement.
+    # @param alignment Explicit requested depth-to-color alignment policy.
+    # @throws ValueError Raised with `'camera.alignment must be auto, hardware, or software'`.
     def __init__(self, width: int, height: int, fps: int, timeout_ms: int = 1000,
                  frame_id: str = "camera_color_optical_frame", alignment: str = "auto"):
         self.width = int(width)
@@ -30,6 +41,15 @@ class OrbbecCamera:
         self.K: Optional[np.ndarray] = None
         self.D = np.zeros((1, 5), dtype=np.float64)
 
+    ## @brief Configure and open the requested Orbbec RGB-D stream profiles.
+    # @details Updates stored `pipeline`, `active_alignment`, `_pending_frames`, `_align_filter`,
+    #   `K`.
+    # @details Invokes `self.pipeline.start` on the owned/configured resources.
+    # @throws RuntimeError Raised with `'Orbbec Python SDK is missing. Install
+    #   pyorbbecsdk/pyorbbecsdk2 and verify that `import pyorbbecsdk` works.'`.
+    # @throws RuntimeError Raised with `'Gemini 336 has no hardware-D2C-compatible profile for the
+    #   requested stream. Set camera.alignment: auto or software.'`.
+    # @throws RuntimeError Raised with `'Hardware D2C started but produced no RGB-D frames'`.
     def open(self) -> None:
         try:
             from pyorbbecsdk import (
@@ -111,6 +131,14 @@ class OrbbecCamera:
              [0.0, 0.0, 1.0]], dtype=np.float64
         )
 
+    ## @brief Return an official device-approved HW D2C config, or None.
+    # @param Config SDK configuration type used to construct a device-approved stream
+    #   configuration.
+    # @param OBAlignMode Installed Orbbec alignment-mode enum used to request hardware
+    #   depth-to-color alignment.
+    # @param OBFormat Installed Orbbec pixel-format enum used to select the color profile.
+    # @param OBSensorType Installed Orbbec sensor-type enum identifying the color stream.
+    # @return `config`. Returns None on the no-value branch.
     def _hardware_d2c_config(self, Config, OBAlignMode, OBFormat, OBSensorType):
         """Return an official device-approved HW D2C config, or None."""
         try:
@@ -152,6 +180,11 @@ class OrbbecCamera:
             print(f"[Orbbec] Hardware D2C unavailable: {exc}")
         return None
 
+    ## @brief Describe an SDK video profile by dimensions, frame rate and format.
+    # @param profile SDK video profile whose dimensions, rate and pixel format are described.
+    # @return Depending on the accepted/rejected branch:
+    #   `f'{profile.get_width()}x{profile.get_height()}@{profile.get_fps()} {profile.get_format()}'`,
+    #   `repr(...)`.
     @staticmethod
     def _profile_text(profile) -> str:
         try:
@@ -162,6 +195,13 @@ class OrbbecCamera:
         except Exception:
             return repr(profile)
 
+    ## @brief Try configured color/depth formats before falling back to the SDK default video
+    #   profile.
+    # @param profiles Device-provided video-stream profiles queried in requested format preference
+    #   order.
+    # @param formats Accepted device pixel/depth format constants in preference order.
+    # @return Depending on the accepted/rejected branch: `profiles.get_video_stream_profile(...)`,
+    #   `profiles.get_default_video_stream_profile(...)`.
     def _profile(self, profiles, formats):
         for image_format in formats:
             try:
@@ -172,6 +212,14 @@ class OrbbecCamera:
                 continue
         return profiles.get_default_video_stream_profile()
 
+    ## @brief Read and align one measured RGB-D capture with SDK timing and calibration.
+    # @return Result of `RgbdFrame(header=Header(time.time_ns(), self.frame_id, self.sequence),
+    #   color_bgr=color, depth_mm=depth_mm, intrinsics=intrinsics)` as Optional[RgbdFrame]. Returns
+    #   None on the no-value branch.
+    # @details Updates stored `_pending_frames`, `sequence`.
+    # @throws RuntimeError Raised with `'Camera is not open'`.
+    # @throws RuntimeError Raised with `f'RGB/depth alignment failed: RGB={(None if color is None
+    #   else color.shape[:2])}, depth={depth_mm.shape}'`.
     def read(self) -> Optional[RgbdFrame]:
         if self.pipeline is None:
             raise RuntimeError("Camera is not open")
@@ -220,10 +268,14 @@ class OrbbecCamera:
             color_bgr=color, depth_mm=depth_mm, intrinsics=intrinsics,
         )
 
+    ## @brief Acquire and discard the requested number of initial RGB-D frames.
+    # @param frames Number of initial acquired RGB-D frames to discard.
     def warm_up(self, frames: int = 20) -> None:
         for _ in range(frames):
             self.read()
 
+    ## @brief Stop the owned Orbbec pipeline and release camera resources.
+    # @details Updates stored `pipeline`, `_align_filter`, `_pending_frames`, `active_alignment`.
     def close(self) -> None:
         if self.pipeline is not None:
             self.pipeline.stop()
@@ -232,14 +284,27 @@ class OrbbecCamera:
         self._pending_frames = None
         self.active_alignment = None
 
+    ## @brief Open the configured Orbbec RGB-D pipeline for this context.
+    # @return This component instance for context-managed use.
     def __enter__(self):
         self.open()
         return self
 
+    ## @brief Stop and close the Orbbec pipeline when its context exits.
+    # @param _ Unused compatibility argument accepted to match the existing callback, adapter or
+    #   regression-fixture signature.
     def __exit__(self, *_):
         self.close()
 
 
+## @brief Build an Orbbec camera from the project schema, accepting the legacy image-size keys.
+# @param config Project configuration containing requested camera dimensions, frame rate and
+#   alignment.
+# @return Result of `OrbbecCamera(width, height, camera['fps'], camera.get('timeout_ms', 1000),
+#   camera.get('frame_id', 'camera_color_optical_frame'), camera.get('alignment', 'auto'))` as
+#   OrbbecCamera.
+# @throws KeyError Raised with `'camera.color_width and camera.color_height are required (legacy
+#   camera.width/camera.height are also accepted)'`.
 def camera_from_config(config: dict) -> OrbbecCamera:
     camera = config["camera"]
     # The project-wide camera schema uses color_width/color_height.  Keep the

@@ -1,3 +1,5 @@
+## @file graspnet_paths.py
+# @brief Resolve GraspNet source paths without importing its inference runtime.
 """Resolve GraspNet source paths without importing its inference runtime."""
 import os
 import sys
@@ -11,6 +13,8 @@ GRASPNET_ROOT = Path(os.environ.get(
     str(_LOCAL_GRASPNET_ROOT if _LOCAL_GRASPNET_ROOT.is_dir() else _SHARED_GRASPNET_ROOT),
 )).expanduser().resolve()
 
+## @brief Expose the grasp containers without adding inference/model directories.
+# @param graspnet_root Root directory of the configured GraspNet source tree and native packages.
 def prepare_graspnet_api_imports(graspnet_root: Path = GRASPNET_ROOT) -> None:
     """Expose the grasp containers without adding inference/model directories."""
     path = str(graspnet_root / "graspnetAPI")
@@ -18,6 +22,8 @@ def prepare_graspnet_api_imports(graspnet_root: Path = GRASPNET_ROOT) -> None:
         sys.path.insert(0, path)
 
 
+## @brief Resolve configured GraspNet imports without changing model contents.
+# @param graspnet_root Root directory of the configured GraspNet source tree and native packages.
 def prepare_graspnet_imports(graspnet_root: Path = GRASPNET_ROOT) -> None:
     for subdir in ("models", "dataset", "utils", "pointnet2", "graspnetAPI"):
         path = str(graspnet_root / subdir)

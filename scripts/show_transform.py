@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file show_transform.py
+# @brief Read current joints and print base/End_link/camera transforms.
 """Read current joints and print base/End_link/camera transforms."""
 from __future__ import annotations
 
@@ -11,6 +13,10 @@ from rars01_graspnet.kinematics import RarsKinematics
 from rars01_graspnet.robot import robot_from_config
 
 
+## @brief Read explicitly enabled joint feedback and print the calibrated TCP/camera transforms in
+#   base coordinates.
+# @details Invokes `robot.enable` on the owned/configured resources.
+# @throws RuntimeError Raised with `'Current joint feedback requires explicit --enable-feedback'`.
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config")

@@ -1,3 +1,5 @@
+## @file yolo_text_embeddings.py
+# @brief Startup-only CPU text encoding; no camera, ROS or actuator interfaces.
 """Startup-only CPU text encoding; no camera, ROS or actuator interfaces."""
 
 import json
@@ -5,6 +7,8 @@ from pathlib import Path
 import sys
 
 
+## @brief Compute configured YOLO text embeddings with one CPU thread and save the inference array.
+# @details Invokes `np.save` on the owned/configured resources.
 def main():
     import numpy as np
     import torch

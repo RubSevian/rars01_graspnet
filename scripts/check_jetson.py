@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file check_jetson.py
+# @brief Fail-fast preflight for the Jetson Orin Nano grasping profile.
 """Fail-fast preflight for the Jetson Orin Nano grasping profile."""
 from __future__ import annotations
 
@@ -10,11 +12,19 @@ import sys
 from pathlib import Path
 
 
+## @brief Print a labeled prerequisite result and preserve its boolean outcome.
+# @param label Human-readable operation label used in diagnostics.
+# @param ok Boolean result of the prerequisite being reported.
+# @param detail Additional diagnostic text associated with the explicit pairing failure.
+# @return `ok` with declared type bool.
 def check(label: str, ok: bool, detail: str) -> bool:
     print(f"{'OK' if ok else 'FAIL'}  {label}: {detail}")
     return ok
 
 
+## @brief Check Jetson architecture, Python, CUDA GPU capability and required native module
+#   availability.
+# @return Depending on the accepted/rejected branch: `1`, `0 if ok else 1`.
 def main() -> int:
     ok = True
     machine = platform.machine()

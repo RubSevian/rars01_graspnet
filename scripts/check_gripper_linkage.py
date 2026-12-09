@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file check_gripper_linkage.py
+# @brief Compare commanded linkage widths with measurements on the real gripper.
 """Compare commanded linkage widths with measurements on the real gripper."""
 from __future__ import annotations
 
@@ -16,6 +18,14 @@ from rars01_graspnet.config import load_config  # noqa: E402
 from rars01_graspnet.gripper_geometry import RarsGripperGeometry  # noqa: E402
 
 
+## @brief Build gripper geometry from the authoritative hardware and linkage configuration fields.
+# @param config Authoritative hardware maximum opening and gripper linkage/jaw dimensions.
+# @return Result of `RarsGripperGeometry(linkage_radius_m=gripper['linkage_radius_m'],
+#   connecting_rod_length_m=gripper['connecting_rod_length_m'],
+#   carriage_width_m=gripper['carriage_width_m'], maximum_width_m=hardware['max_grasp_width_m'],
+#   jaw_center_End_link_m=gripper['jaw_center_End_link_m'], jaw_depth_m=gripper['jaw_depth_m'],
+#   jaw_height_m=gripper['jaw_height_m'], R_grasp_End_link=gripper['R_grasp_End_link'],
+#   motor_angle_limit_rad=gripper['angle_open'])` as RarsGripperGeometry.
 def geometry_from_config(config: dict) -> RarsGripperGeometry:
     robot = config["robot"]
     hardware = robot["rars01"]
@@ -33,6 +43,8 @@ def geometry_from_config(config: dict) -> RarsGripperGeometry:
     )
 
 
+## @brief Parse and validate this tool command-line options.
+# @return Result of `parser.parse_args()` as argparse.Namespace.
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="RARS01 gripper linkage calibration")
     parser.add_argument("--config", default=str(PROJECT_ROOT / "config" / "jetson_orin_nano.yaml"))
@@ -44,6 +56,12 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+## @brief Report configured jaw-width linkage solutions and optionally execute explicitly confirmed
+#   opening checks.
+# @return Depending on the accepted/rejected branch: `0`, `1`.
+# @details Invokes `driver.start`, `arm.disconnect` on the owned/configured resources.
+# @throws RuntimeError Raised with `'Мотор 7 не сдвинулся. Если он упёрся в закрытие, измените
+#   robot.gripper.rars01.counterclockwise и повторите тест.'`.
 def main() -> int:
     args = parse_args()
     config = load_config(args.config)

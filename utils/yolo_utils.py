@@ -1,3 +1,5 @@
+## @file yolo_utils.py
+# @brief YOLO model loading and raw detection parsing helpers.
 """YOLO model loading and raw detection parsing helpers."""
 
 from __future__ import annotations
@@ -16,6 +18,8 @@ except ImportError:
     from common_utils import class_name, clip_bbox, detection_count, tensor_to_numpy
 
 
+## @brief Identify one normalized YOLO result/detection, its pixel bounds, confidence and mask
+#   source.
 @dataclass
 class YoloDetection:
     result_index: int
@@ -31,6 +35,12 @@ class YoloDetection:
 DetectionTarget = YoloDetection
 
 
+## @brief Resolve a YOLO model from an absolute path, project-relative path or project model name.
+# @param model_name YOLO weights file path or basename resolved against the project models
+#   directory.
+# @param project_root Project root used to resolve SDK, model and configuration resources.
+# @return Depending on the accepted/rejected branch: `model_path`, `project_root / model_path`,
+#   `project_root / 'models' / model_path`.
 def resolve_yolo_model_path(model_name: str, project_root: Path) -> Path:
     model_path = Path(str(model_name)).expanduser()
     if model_path.is_absolute():
@@ -40,6 +50,22 @@ def resolve_yolo_model_path(model_name: str, project_root: Path) -> Path:
     return project_root / "models" / model_path
 
 
+## @brief Load configured YOLO weights, apply CLI overrides and prepare optional open-vocabulary
+#   classes.
+# @param cfg Component configuration mapping used by the current operation.
+# @param project_root Project root used to resolve SDK, model and configuration resources.
+# @param no_yolo Whether to disable detector construction and return the disabled inference
+#   options.
+# @param model_override Optional explicit YOLO weights path/name overriding configuration.
+# @param device_override Optional explicit detector device overriding configuration.
+# @param conf_override Optional explicit confidence threshold overriding configuration.
+# @param iou_override Optional explicit IoU threshold overriding configuration.
+# @param infer_every_override Optional live detector frame interval overriding configuration.
+# @param extra_classes Additional nonempty open-vocabulary class names appended without duplicates.
+# @return Depending on the accepted/rejected branch: `tuple(None, yolo_opts)`, `tuple(model,
+#   yolo_opts)`.
+# @throws ValueError Raised with `'text_encoder_timeout_s must be finite and positive'`.
+# @throws ValueError Raised with `'Invalid YOLO text embeddings'`.
 def load_yolo(
     cfg: dict[str, Any],
     *,
@@ -118,6 +144,15 @@ def load_yolo(
     return model, yolo_opts
 
 
+## @brief Restore the original segmentation mask or use a bounded box mask with explicit source
+#   identity.
+# @param result One YOLO model result supplying optional original detection-mask data.
+# @param index Zero-based index into the configured sequence/model slots.
+# @param image_shape Output image-grid dimensions used for clipping/restoring geometry.
+# @param bbox_xyxy Fallback XYXY bounding box in original-image pixels.
+# @param with_source Whether to return the mask-source label together with the original-grid mask.
+# @return Depending on the accepted/rejected branch: `(mask, 'segmentation') if with_source else
+#   mask`, `(mask, 'bbox') if with_source else mask`.
 def detection_mask(result: Any, index: int, image_shape: tuple[int, int], bbox_xyxy: tuple[int, int, int, int], *, with_source: bool = False):
     h, w = image_shape
     masks = getattr(result, "masks", None)
@@ -138,6 +173,12 @@ def detection_mask(result: Any, index: int, image_shape: tuple[int, int], bbox_x
     return (mask, "bbox") if with_source else mask
 
 
+## @brief Normalize oriented-box corners into a four-point polygon on the original image grid.
+# @param result One YOLO result supplying the indexed oriented-box corners.
+# @param index Zero-based index into the configured sequence/model slots.
+# @param image_shape Output image-grid dimensions used for clipping/restoring geometry.
+# @return Result of `points.astype(np.float32)` as Optional[np.ndarray]. Returns None on the
+#   no-value branch.
 def obb_points(result: Any, index: int, image_shape: tuple[int, int]) -> Optional[np.ndarray]:
     obb = getattr(result, "obb", None)
     if obb is None:
@@ -169,6 +210,14 @@ def obb_points(result: Any, index: int, image_shape: tuple[int, int]) -> Optiona
     return points.astype(np.float32)
 
 
+## @brief Extract oriented-box class, confidence and clipped bounds, requiring valid box or polygon
+#   geometry.
+# @param result One YOLO result supplying oriented-box class, confidence and pixel bounds.
+# @param index Zero-based index into the configured sequence/model slots.
+# @param image_shape Output image-grid dimensions used for clipping/restoring geometry.
+# @return Tuple containing `class_name(names, cls_id)`, `conf`, `bbox`.
+# @throws ValueError Raised with `'YOLO result has no OBB detections'`.
+# @throws ValueError Raised with `'YOLO OBB result has neither xyxy nor polygon points'`.
 def obb_detection_meta(result: Any, index: int, image_shape: tuple[int, int]) -> tuple[str, float, tuple[int, int, int, int]]:
     names = getattr(result, "names", {})
     obb = getattr(result, "obb", None)
@@ -191,6 +240,12 @@ def obb_detection_meta(result: Any, index: int, image_shape: tuple[int, int]) ->
     return class_name(names, cls_id), conf, bbox
 
 
+## @brief Extract axis-aligned detection class, confidence and clipped image bounds.
+# @param result One YOLO result supplying axis-aligned class, confidence and pixel bounds.
+# @param index Zero-based index into the configured sequence/model slots.
+# @param image_shape Output image-grid dimensions used for clipping/restoring geometry.
+# @return Tuple containing `class_name(names, cls_id)`, `conf`, `clip_bbox(xyxy, image_shape)`.
+# @throws ValueError Raised with `'YOLO result has no box detections'`.
 def box_detection_meta(result: Any, index: int, image_shape: tuple[int, int]) -> tuple[str, float, tuple[int, int, int, int]]:
     names = getattr(result, "names", {})
     boxes = getattr(result, "boxes", None)
@@ -203,18 +258,33 @@ def box_detection_meta(result: Any, index: int, image_shape: tuple[int, int]) ->
     return class_name(names, cls_id), conf, clip_bbox(xyxy, image_shape)
 
 
+## @brief Extract detection metadata through the oriented-box or axis-aligned-box adapter.
+# @param result One YOLO result routed through its supported box/oriented-box metadata adapter.
+# @param index Zero-based index into the configured sequence/model slots.
+# @param image_shape Output image-grid dimensions used for clipping/restoring geometry.
+# @return Depending on the accepted/rejected branch: `obb_detection_meta(...)`,
+#   `box_detection_meta(...)`.
 def detection_meta(result: Any, index: int, image_shape: tuple[int, int]) -> tuple[str, float, tuple[int, int, int, int]]:
     if getattr(result, "obb", None) is not None:
         return obb_detection_meta(result, index, image_shape)
     return box_detection_meta(result, index, image_shape)
 
 
+## @brief Rasterize a rounded detection polygon into a binary image-grid mask.
+# @param points Detection polygon vertex rows in original-image pixels to rasterize.
+# @param image_shape Output image-grid dimensions used for clipping/restoring geometry.
+# @return `mask` with declared type np.ndarray.
 def detection_polygon_mask(points: np.ndarray, image_shape: tuple[int, int]) -> np.ndarray:
     mask = np.zeros(image_shape, dtype=np.uint8)
     cv2.fillPoly(mask, [np.round(points).astype(np.int32)], 1)
     return mask
 
 
+## @brief Collect valid detection records and preserve whether their masks came from OBB,
+#   segmentation or a box.
+# @param results Ordered model results normalized into project detection records.
+# @param image_shape Output image-grid dimensions used for clipping/restoring geometry.
+# @return `detections` with declared type list[YoloDetection].
 def collect_detections(results: list[Any], image_shape: tuple[int, int]) -> list[YoloDetection]:
     detections: list[YoloDetection] = []
     for result_index, result in enumerate(results):
@@ -232,6 +302,11 @@ def collect_detections(results: list[Any], image_shape: tuple[int, int]) -> list
     return detections
 
 
+## @brief Run configured YOLO prediction and normalize its outputs into project detection records.
+# @param model Loaded YOLO model whose predict method receives the original BGR image.
+# @param color_bgr Color image in BGR pixel order.
+# @param yolo_opts Detector device, confidence, IoU and live-inference cadence settings.
+# @return Tuple containing `results`, `detections`.
 def detect_objects(
     model: Any,
     color_bgr: np.ndarray,

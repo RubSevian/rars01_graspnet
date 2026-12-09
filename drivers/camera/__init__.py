@@ -1,3 +1,5 @@
+## @file __init__.py
+# @brief Expose the camera package interface.
 from __future__ import annotations
 
 from pathlib import Path
@@ -9,6 +11,11 @@ from .realsense import RealsenseCamera
 __all__ = ["CameraDriver", "CameraFrameError", "OrbbecGemini2", "RealsenseCamera", "make_camera"]
 
 
+## @brief Create a camera driver from config/default.yaml.
+# @param cfg Component configuration mapping used by the current operation.
+# @return Depending on the accepted/rejected branch: `OrbbecGemini2(...)`, `RealsenseCamera(...)`.
+# @throws ValueError Raised with `f'Unsupported camera type: {cam_type!r}\nSet camera.type in
+#   config/default.yaml to:\n  orbbec_gemini2 | realsense_d435i | realsense_d405'`.
 def make_camera(cfg: dict) -> CameraDriver:
     """Create a camera driver from config/default.yaml."""
     cam_cfg  = cfg.get("camera", {})

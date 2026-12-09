@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file grasp_once_demo.py
+# @brief Legacy single-frame RARS01 demo; the maintained workflow is scripts/grasp.py.
 """Legacy single-frame RARS01 demo; the maintained workflow is scripts/grasp.py."""
 from __future__ import annotations
 
@@ -22,6 +24,7 @@ from rars01_graspnet.robot import robot_from_config
 from rars01_graspnet.trajectory import track_cartesian_trajectory
 
 
+## @brief Retain one demo candidate's admitted opening, IK stages and camera/base TCP transforms.
 @dataclass(frozen=True)
 class _ExecutableGrasp:
     candidate: object
@@ -35,6 +38,11 @@ class _ExecutableGrasp:
     T_retreat_tcp: np.ndarray
 
 
+## @brief Run the explicitly selected one-shot grasp demonstration through its configured
+#   execution/dry-run path.
+# @details Invokes `robot.enable` on the owned/configured resources.
+# @throws RuntimeError Raised with `'Choose only one of --dry-run or --execute'`.
+# @throws RuntimeError Raised with `f'Current pose is not zero/home; max error={error:.3f} rad'`.
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config")
@@ -265,6 +273,15 @@ def main() -> None:
     print("Done: cleanup returned home and disabled motors.")
 
 
+## @brief Execute a Cartesian target using the RARS SDK.
+# @param robot Connected robot adapter used to stream the solved joint trajectory.
+# @param kinematics Configured URDF FK/IK chain used to solve the desired Cartesian pose.
+# @param state Current measured/status snapshot supplied by the owning component.
+# @param target Target value/pose in the frame and model order declared by this operation.
+# @param duration_s Requested trajectory or measurement duration in seconds.
+# @param common Shared explicit joint-margin, seed and Cartesian pose residual limits passed to IK.
+# @return Result of `robot.follow_joint_trajectory(points, duration_s=duration_s,
+#   max_joint_step_rad=float(common['max_joint_step_rad']))`.
 def _move_to_traj(robot, kinematics, state, target, *, duration_s, common):
     """Execute a Cartesian target using the RARS SDK."""
     points = track_cartesian_trajectory(
@@ -277,6 +294,19 @@ def _move_to_traj(robot, kinematics, state, target, *, duration_s, common):
     )
 
 
+## @brief Choose the first candidate admitted by jaw geometry, height and route IK screening.
+# @param candidates Grasp-route candidates already carrying their validation/cost evidence.
+# @param T_camera_base Homogeneous transform mapping camera coordinates into base coordinates;
+#   translation is in metres.
+# @param kinematics Configured URDF chain used for pregrasp, approach and retreat IK admission.
+# @param reference_joints Optional joint-angle branch reference in radians for continuity-biased
+#   IK.
+# @param geometry Validated gripper linkage and grasp-to-End-link geometry model.
+# @param planning IK, gripper-clearance, candidate-limit and execution-admission configuration.
+# @param config Configuration mapping governing this component; values are validated by the owning
+#   loader.
+# @return Result of `_ExecutableGrasp(candidate, opening, pre, grasp, T_grasp_camera, rank,
+#   T_pregrasp_tcp, T_grasp_tcp, T_retreat_tcp)`. Returns None on the no-value branch.
 def _select_executable(candidates, T_camera_base, kinematics, reference_joints,
                        geometry, planning, config):
     pregrasp_distance = float(config.get("pregrasp_distance_m", 0.08))
@@ -342,6 +372,12 @@ def _select_executable(candidates, T_camera_base, kinematics, reference_joints,
     return None
 
 
+## @brief Rx(pi) canonicalization after mapping the RARS tool axes.
+# @param T_grasp_base Homogeneous transform mapping grasp coordinates into base coordinates;
+#   translation is in metres.
+# @param T_grasp_End_link Homogeneous transform mapping grasp coordinates into End_link
+#   coordinates; translation is in metres.
+# @return `min(alternatives, key=lambda item: item[0])[1]`.
 def _canonical_rars_grasp(T_grasp_base, T_grasp_End_link):
     """Rx(pi) canonicalization after mapping the RARS tool axes."""
     flip = np.diag([1.0, -1.0, -1.0])
@@ -355,11 +391,19 @@ def _canonical_rars_grasp(T_grasp_base, T_grasp_End_link):
     return min(alternatives, key=lambda item: item[0])[1]
 
 
+## @brief Draw an execution-status label on the demonstration image.
+# @param image Image array in the camera pixel grid.
+# @param text Execution status text drawn on the demonstration image.
 def _status(image, text):
     cv2.putText(image, text, (15, 30), cv2.FONT_HERSHEY_SIMPLEX,
                 0.65, (255, 255, 255), 2, cv2.LINE_AA)
 
 
+## @brief Project and draw the metric grasp-frame axes when all endpoints are in front of the
+#   camera.
+# @param image Image array in the camera pixel grid.
+# @param transform Homogeneous grasp pose in camera coordinates with translation in metres.
+# @param K Camera intrinsic matrix, with focal lengths/principal point expressed in pixels.
 def _draw_grasp(image, transform, K):
     origin = transform[:3, 3]
     points = [origin] + [origin + 0.045 * transform[:3, i] for i in range(3)]
@@ -371,7 +415,11 @@ def _draw_grasp(image, transform, K):
         cv2.arrowedLine(image, pixels[0], endpoint, color, 3, cv2.LINE_AA)
 
 
+## @brief Own the one-shot demonstration's observed-cloud and selected-gripper Open3D window.
 class _Open3DWindow:
+    ## @brief Create the demo Open3D window and reject a failed graphics-window initialization.
+    # @param estimator Configured grasp estimator supplying the visualization/model context.
+    # @throws RuntimeError Raised with `'Open3D visualizer window could not be created'`.
     def __init__(self, estimator):
         import open3d as o3d
         self.o3d, self.estimator = o3d, estimator
@@ -380,6 +428,13 @@ class _Open3DWindow:
             raise RuntimeError("Open3D visualizer window could not be created")
         self.geometries = []
 
+    ## @brief Replace the displayed observed cloud and selected gripper geometry, then service the
+    #   window.
+    # @param result Inference result containing the original observed metric XYZ/RGB scene cloud.
+    # @param selected Admitted selected candidate supplying network score and metric jaw width.
+    # @param T_grasp_camera Homogeneous transform mapping grasp coordinates into camera
+    #   coordinates; translation is in metres.
+    # @details Updates stored `geometries`.
     def update(self, result, selected, T_grasp_camera):
         for geometry in self.geometries:
             self.vis.remove_geometry(geometry, reset_bounding_box=False)
@@ -397,11 +452,14 @@ class _Open3DWindow:
             self.vis.add_geometry(geometry, reset_bounding_box=True)
         self.poll()
 
+    ## @brief Service Open3D events and refresh its renderer.
+    # @return `alive`.
     def poll(self):
         alive = self.vis.poll_events()
         self.vis.update_renderer()
         return alive
 
+    ## @brief Release the resources owned by this component.
     def close(self):
         self.vis.destroy_window()
 

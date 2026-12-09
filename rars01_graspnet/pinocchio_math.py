@@ -1,3 +1,5 @@
+## @file pinocchio_math.py
+# @brief Evaluate model FK and iterative SE(3) IK with explicit joint bounds.
 """Локальная FK, DLS IK и SE(3) minimum-jerk математика RARS01.
 
 Единицы: метры, радианы, секунды. Модель задаёт вызывающий код; здесь нет
@@ -12,6 +14,7 @@ import numpy as np
 import pinocchio as pin
 
 
+## @brief Configure iterative IK convergence, step size, damping and maximum iteration count.
 @dataclass
 class IKParams:
     max_iter: int = 200
@@ -20,6 +23,8 @@ class IKParams:
     damping: float = 1e-6
 
 
+## @brief Report iterative IK joints, convergence, residual norm, iteration count and termination
+#   reason.
 @dataclass
 class IKResult:
     q: np.ndarray
@@ -29,6 +34,11 @@ class IKResult:
     termination: str = "iteration_limit"
 
 
+## @brief Find the adapter's TCP alias; never read configuration outside RARS01.
+# @param model Pinocchio robot model whose configured end-effector frame is selected.
+# @return Index of the end_link frame, or the End_link alias; missing both configured aliases
+#   raises ValueError.
+# @throws ValueError Raised with `'RARS01 model has no End_link TCP frame'`.
 def get_end_effector_frame_id(model: pin.Model) -> int:
     """Find the adapter's TCP alias; never read configuration outside RARS01."""
     frame = model.getFrameId("end_link")
@@ -39,6 +49,14 @@ def get_end_effector_frame_id(model: pin.Model) -> int:
     return frame
 
 
+## @brief Copy the controlled joint prefix into a zero-filled full-model configuration.
+# @param model Pinocchio model defining the full configuration size used for zero padding.
+# @param q Joint configuration used by the kinematic/command calculation, in the configured joint
+#   order.
+# @param controlled_joints Optional number of leading model configuration coordinates controlled by
+#   the arm.
+# @return Zero-filled configuration array of length model.nq with the available controlled joint
+#   prefix copied in its original order.
 def pad_q_for_model(model, q, controlled_joints=None):
     values = np.asarray(q, dtype=np.float64).reshape(-1)
     count = min(values.size, model.nq,
@@ -48,6 +66,15 @@ def pad_q_for_model(model, q, controlled_joints=None):
     return padded
 
 
+## @brief Return TCP position, rotation and homogeneous transform in model root.
+# @param model Pinocchio model whose root-frame end-effector pose is evaluated.
+# @param q Joint configuration used by the kinematic/command calculation, in the configured joint
+#   order.
+# @param frame_name Configured model end-frame name whose FK pose is evaluated.
+# @return Tuple of metric translation (3,), orientation (3, 3) and homogeneous pose (4, 4), each
+#   copied from model-root FK.
+# @throws ValueError Raised with `f'Expected q shape ({model.nq},), got {np.shape(q)}'`.
+# @throws ValueError Raised with `f'Unknown frame: {frame_name}'`.
 def compute_fk(model, q, frame_name=None):
     """Return TCP position, rotation and homogeneous transform in model root."""
     if np.shape(q) != (model.nq,):
@@ -63,18 +90,41 @@ def compute_fk(model, q, frame_name=None):
     return pose.translation.copy(), pose.rotation.copy(), pose.homogeneous.copy()
 
 
+## @brief Construct a Pinocchio SE3 target from translation and a matrix or RPY rotation.
+# @param pos Three-component Cartesian translation in metres in the model-root frame.
+# @param rot Optional 3-by-3 orientation matrix; absent values use the supplied RPY radians.
+# @param roll Roll angle in radians for the requested Cartesian orientation.
+# @param pitch Pitch angle in radians for the requested Cartesian orientation.
+# @param yaw Heading angle in radians in the associated map/vehicle frame.
+# @return Pinocchio SE3 pose with the supplied metric translation and explicit matrix or RPY-radian
+#   orientation.
 def pos_rot_to_se3(pos, rot=None, roll=0.0, pitch=0.0, yaw=0.0):
     if rot is None:
         rot = pin.rpy.rpyToMatrix(roll, pitch, yaw)
     return pin.SE3(rot, np.asarray(pos, dtype=np.float64))
 
 
+## @brief Clamp the model configuration to finite position limits, treating unbounded entries as
+#   zero bounds.
+# @param model Pinocchio model supplying lower and upper joint-position limits.
+# @param q Joint configuration used by the kinematic/command calculation, in the configured joint
+#   order.
+# @return Joint configuration clamped elementwise to the model's finite position bounds; nonfinite
+#   bounds are replaced by zero.
 def _clamp(model, q):
     lo = np.where(np.isfinite(model.lowerPositionLimit), model.lowerPositionLimit, 0.0)
     hi = np.where(np.isfinite(model.upperPositionLimit), model.upperPositionLimit, 0.0)
     return np.minimum(np.maximum(q, lo), hi)
 
 
+## @brief Evaluate the current end-frame SE(3) error vector and its Euclidean norm.
+# @param model Pinocchio model used to evaluate the selected end-frame SE(3) residual.
+# @param data Matching mutable Pinocchio computation data updated by forward kinematics.
+# @param frame Pinocchio frame index of the end effector whose pose residual is measured.
+# @param q Joint configuration used by the kinematic/command calculation, in the configured joint
+#   order.
+# @param target Target value/pose in the frame and model order declared by this operation.
+# @return Tuple of the SE(3) logarithm-vector norm and its six-component local-frame error vector.
 def _error(model, data, frame, q, target):
     pin.forwardKinematics(model, data, q)
     pin.updateFramePlacement(model, data, frame)
@@ -82,6 +132,21 @@ def _error(model, data, frame, q, target):
     return float(np.linalg.norm(error)), error
 
 
+## @brief Damped local-frame IK with four-step backtracking.
+# @param model Pinocchio model supplying kinematics, Jacobians and mechanical position bounds.
+# @param data Matching mutable Pinocchio computation data used by the iterative solve.
+# @param end_frame_id Pinocchio frame index of the controlled end effector.
+# @param target Target value/pose in the frame and model order declared by this operation.
+# @param q_init Initial model/arm joint configuration in radians for the iterative pose solve.
+# @param params Iterative IK tolerance, damping, step-size and iteration-limit settings.
+# @param controlled_joints Optional number of leading model configuration coordinates controlled by
+#   the arm.
+# @param cancel_check Cancellation predicate checked during the bounded planning/inference
+#   operation.
+# @param iterate_callback Callback observing each IK iterate for independent qualification or
+#   cancellation.
+# @return IKResult containing the retained joint configuration, convergence flag, residual norm,
+#   iteration count and explicit termination reason, including unsuccessful solves.
 def solve_ik(model, data, end_frame_id, target, q_init,
              params=None, controlled_joints=None, cancel_check=None, iterate_callback=None):
     """Damped local-frame IK with four-step backtracking.
@@ -96,6 +161,8 @@ def solve_ik(model, data, end_frame_id, target, q_init,
     q = pad_q_for_model(model, q_init, n)
     norm, error = _error(model, data, end_frame_id, q, target)
 
+    ## @brief Report a copy of the current IK iterate and evaluated end-frame pose to the optional
+    #   observer.
     def observe():
         if iterate_callback is not None:
             pose = data.oMf[end_frame_id]
@@ -128,12 +195,22 @@ def solve_ik(model, data, end_frame_id, target, q_init,
     return IKResult(q[:n], norm < params.tolerance, norm, params.max_iter)
 
 
+## @brief Normalized blend with zero first and second derivatives at endpoints.
+# @param phase Normalized interpolation phase used by the minimum-jerk blend.
+# @return `10.0 * s ** 3 - 15.0 * s ** 4 + 6.0 * s ** 5`.
 def minimum_jerk(phase):
     """Normalized blend with zero first and second derivatives at endpoints."""
     s = np.clip(phase, 0.0, 1.0)
     return 10.0 * s**3 - 15.0 * s**4 + 6.0 * s**5
 
 
+## @brief Sample the baseline SE(3) geodesic; this is not a collision planner.
+# @param start Starting homogeneous Cartesian pose with translation in metres.
+# @param end Ending homogeneous Cartesian pose with translation in metres.
+# @param duration Requested motion duration in seconds.
+# @param dt Control/update interval in seconds.
+# @return `[start * pin.exp6(delta * minimum_jerk(i / (count - 1))) for i in range(count)]`.
+# @throws ValueError Raised with `'duration and dt must be positive'`.
 def cartesian_geodesic(start, end, duration, dt):
     """Sample the baseline SE(3) geodesic; this is not a collision planner."""
     if duration <= 0.0 or dt <= 0.0:
@@ -145,6 +222,12 @@ def cartesian_geodesic(start, end, duration, dt):
             for i in range(count)]
 
 
+## @brief Compute an interior joint-limit barrier gradient for finite bounded coordinates.
+# @param model Pinocchio model supplying finite joint-position limits for the barrier gradient.
+# @param q Joint configuration used by the kinematic/command calculation, in the configured joint
+#   order.
+# @return Vector of length model.nv; finite interior joints receive the limit-avoidance gradient
+#   and other entries remain zero.
 def _limit_gradient(model, q):
     lo, hi = model.lowerPositionLimit, model.upperPositionLimit
     dl, dh = q - lo, hi - q
@@ -154,6 +237,15 @@ def _limit_gradient(model, q):
     return result
 
 
+## @brief Track Cartesian poses with DLS; return configurations and convergence flags.
+# @param model Pinocchio model used to track the ordered Cartesian poses.
+# @param end_frame_id Pinocchio frame index of the controlled end effector.
+# @param poses Ordered Cartesian pose targets used by the existing tracker.
+# @param q_init Initial model/arm joint configuration in radians for the iterative pose solve.
+# @param params Iterative IK tolerance, damping, step-size and iteration-limit settings.
+# @param null_gain Gain of the joint-limit avoidance term projected into the IK null space.
+# @return Tuple of ordered joint-configuration copies and corresponding convergence flags, one
+#   entry per requested Cartesian pose.
 def track_poses(model, end_frame_id, poses, q_init, params=None, null_gain=0.1):
     """Track Cartesian poses with DLS; return configurations and convergence flags."""
     params = params or IKParams(step_size=0.8)

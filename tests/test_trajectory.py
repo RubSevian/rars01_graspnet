@@ -1,3 +1,5 @@
+## @file test_trajectory.py
+# @brief Exercise offline regressions for trajectory.
 from pathlib import Path
 
 import numpy as np
@@ -19,12 +21,14 @@ URDF = (
 )
 
 
+## @brief Verify minimum jerk reaches target and limits steps.
 def test_minimum_jerk_reaches_target_and_limits_steps():
     samples = minimum_jerk_samples(np.zeros(2), np.array([0.5, -0.2]), 1.0, 10.0, 0.02)
     np.testing.assert_allclose(samples[-1], [0.5, -0.2])
     assert np.max(np.abs(np.diff(np.vstack((np.zeros(2), samples)), axis=0))) <= 0.0201
 
 
+## @brief Verify calibration targets are deterministic and within limits.
 def test_calibration_targets_are_deterministic_and_within_limits():
     fk = RarsKinematics(URDF, "base_link", "End_link")
     seed = np.array([0.0, 1.0, 1.0, 0.0, 0.0, 0.0])
@@ -41,6 +45,7 @@ def test_calibration_targets_are_deterministic_and_within_limits():
     assert np.all(np.asarray(targets) < fk.upper_limits)
 
 
+## @brief Verify cartesian geodesic ends at target and moves on a line.
 def test_cartesian_geodesic_ends_at_target_and_moves_on_a_line():
     start = np.eye(4)
     target = np.eye(4)
@@ -54,6 +59,7 @@ def test_cartesian_geodesic_ends_at_target_and_moves_on_a_line():
         assert np.linalg.norm(np.cross(pose[:3, 3], target[:3, 3])) < 1e-9
 
 
+## @brief Verify cartesian tracking reaches known fk without joint jump.
 def test_cartesian_tracking_reaches_known_fk_without_joint_jump():
     fk = _kinematics_for_test()
     start = np.array([0.0, 1.0, 1.0, -0.5, 0.0, 0.0])
@@ -68,5 +74,7 @@ def test_cartesian_tracking_reaches_known_fk_without_joint_jump():
     np.testing.assert_allclose(fk.forward(points[-1]), fk.forward(target_joints), atol=1e-6)
 
 
+## @brief Load the authored URDF chain used for bounded trajectory-generation tests.
+# @return Result of `RarsKinematics(URDF, 'base_link', 'End_link')`.
 def _kinematics_for_test():
     return RarsKinematics(URDF, "base_link", "End_link")

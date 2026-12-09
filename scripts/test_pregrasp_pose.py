@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file test_pregrasp_pose.py
+# @brief Move RARS01 only to a previously computed and MoveIt-checked pre-grasp pose.
 """Move RARS01 only to a previously computed and MoveIt-checked pre-grasp pose."""
 from __future__ import annotations
 
@@ -11,6 +13,17 @@ from rars01_graspnet.kinematics import RarsKinematics
 from rars01_graspnet.robot import robot_from_config
 
 
+## @brief Validate a supplied pregrasp pose and optionally execute the confirmed home/seed/pregrasp
+#   route.
+# @details Invokes `robot.enable` on the owned/configured resources.
+# @throws RuntimeError Raised with `'Pre-grasp target is outside URDF limits with safety margin'`.
+# @throws RuntimeError Raised with `f'Pre-grasp End_link z={T_target[2, 3]:.4f} m is below
+#   configured minimum {minimum_z:.4f} m'`.
+# @throws RuntimeError Raised with `'Execution requires --confirmed-in-moveit after checking this
+#   exact pose and path'`.
+# @throws RuntimeError Raised with `'calibration.auto.seed_joints_rad is not configured'`.
+# @throws RuntimeError Raised with `f'Current pose is not zero/home; max error={start_error:.3f}
+#   rad'`.
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config")

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file check_compute.py
+# @brief Report the PyTorch device which YOLO/GraspNet will use.
 """Report the PyTorch device which YOLO/GraspNet will use."""
 from __future__ import annotations
 
@@ -9,6 +11,11 @@ import shutil
 import subprocess
 
 
+## @brief Report Torch/CUDA/toolkit compatibility and enforce an explicitly requested CUDA
+#   requirement.
+# @throws SystemExit Raised with `'PyTorch is not installed. Run: uv sync --extra vision'`.
+# @throws SystemExit Raised with `'CUDA GPU unavailable; refusing a CPU-only native build'`.
+# @throws SystemExit Raised with `2`.
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--require-cuda", action="store_true")

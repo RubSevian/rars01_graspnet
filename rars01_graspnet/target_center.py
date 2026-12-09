@@ -1,7 +1,15 @@
+## @file target_center.py
+# @brief Visible-surface centre for soft ranking; no IK, inference or robot IO.
 """Visible-surface centre for soft ranking; no IK, inference or robot IO."""
 import numpy as np
 
 
+## @brief Apply a validated proper rigid transform to metric point rows.
+# @param points Metric three-dimensional point rows to transform from the declared input frame.
+# @param transform Proper camera/base 4-by-4 rigid transform with metric translation.
+# @return `np.asarray(points, dtype=float) @ t[:3, :3].T + t[:3, 3]`.
+# @throws ValueError Raised with `'INVALID_CENTER_TRANSFORM'`.
+# @throws ValueError Raised with `'INVALID_CENTER_ROTATION'`.
 def transform_points(points, transform):
     t=np.asarray(transform,dtype=float)
     if t.shape!=(4,4) or not np.isfinite(t).all() or not np.allclose(t[3],[0,0,0,1]):
@@ -11,6 +19,20 @@ def transform_points(points, transform):
     return np.asarray(points,dtype=float)@t[:3,:3].T+t[:3,3]
 
 
+## @brief Voxel-balanced trimmed centroid of measured visible target in arm base.
+# @param depth_mm Measured depth image expressed in millimetres.
+# @param K Camera intrinsic matrix, with focal lengths/principal point expressed in pixels.
+# @param mask Target/selection mask aligned with the corresponding image or point grid.
+# @param camera_to_base Homogeneous camera-to-arm-base transform with translation in metres.
+# @param config Configuration mapping governing this component; values are validated by the owning
+#   loader.
+# @param mask_source Evidence label distinguishing measured segmentation from fallback mask
+#   geometry.
+# @param min_depth Minimum accepted observed camera-axis depth in metres.
+# @param max_depth Maximum accepted observed camera-axis depth in metres.
+# @return Depending on the accepted/rejected branch: `inactive(...)`, `dict(...)`.
+# @throws ValueError Raised with `'INVALID_CENTER_INPUT'`.
+# @throws ValueError Raised with `'INVALID_CENTER_CONFIG'`.
 def target_center(depth_mm,K,mask,camera_to_base,config,*,mask_source='segmentation',min_depth=.05,max_depth=1.):
     """Voxel-balanced trimmed centroid of measured visible target in arm base.
 
@@ -40,6 +62,18 @@ def target_center(depth_mm,K,mask,camera_to_base,config,*,mask_source='segmentat
     return dict(active=True,reason='VISIBLE_SURFACE',frame='base_link',center_base_m=center.tolist(),radius_m=radius,points=len(points),coverage=coverage)
 
 
+## @brief Middle of the usable jaw length, between inner faces; not End_link TCP.
+# @param center Qualified visible-target base-frame centroid, radius and active-state evidence.
+# @param translation_camera Candidate grasp translation in metres in the capture camera frame.
+# @param rotation_camera Candidate grasp orientation matrix in the capture camera frame.
+# @param depth_m Depth m in metres in the operation declared coordinate frame.
+# @param camera_to_base Homogeneous camera-to-arm-base transform with translation in metres.
+# @param finger_length_m Finger length m in metres in the operation declared coordinate frame.
+# @param offset_base Metric XYZ compensation added in the arm base frame.
+# @return `result`.
+# @throws ValueError Raised with `'INVALID_CENTER_FINGER_LENGTH'`.
+# @throws ValueError Raised with `'CENTER_FRAME_MISMATCH'`.
+# @throws ValueError Raised with `'INVALID_TARGET_CENTER'`.
 def center_feature(center,translation_camera,rotation_camera,depth_m,camera_to_base,*,finger_length_m=.08,offset_base=(0.,0.,0.)):
     """Middle of the usable jaw length, between inner faces; not End_link TCP."""
     if not np.isfinite(finger_length_m) or finger_length_m<=0:raise ValueError('INVALID_CENTER_FINGER_LENGTH')

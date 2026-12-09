@@ -1,3 +1,5 @@
+## @file __init__.py
+# @brief Utility helpers.
 """Utility helpers."""
 
 try:

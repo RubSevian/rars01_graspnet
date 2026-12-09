@@ -1,3 +1,5 @@
+## @file graspnet_worker.py
+# @brief Isolated GraspNet CUDA worker.
 """Isolated GraspNet CUDA worker.
 
 GraspNet inference runs in a spawned process so CUDA/Python work cannot starve
@@ -16,6 +18,15 @@ from typing import Any, Optional
 import numpy as np
 
 
+## @brief Own the child-process inference loop and its request/response connection.
+# @param connection Owned parent/child multiprocessing connection carrying only inference protocol
+#   messages.
+# @param checkpoint GraspNet checkpoint path or checkpoint name resolved against the model/project
+#   roots.
+# @param num_view Number of GraspNet approach-direction views used to construct the trained
+#   network.
+# @details Invokes `connection.send` on the owned/configured resources.
+# @throws RuntimeError Raised with `'GraspNet warmup nonfinite output'`.
 def _worker_main(connection: Any, checkpoint: str, num_view: int) -> None:
     try:
         from utils import graspnet_utils
@@ -120,9 +131,18 @@ def _worker_main(connection: Any, checkpoint: str, num_view: int) -> None:
         connection.close()
 
 
+## @brief Own an isolated grasp-inference process and bounded cancellation/deadline checks.
 class GraspNetWorker:
     """Persistent spawned process that owns the GraspNet model and CUDA work."""
 
+    ## @brief Start the isolated grasp-inference process and establish bounded worker IPC ownership.
+    # @param checkpoint GraspNet checkpoint path or checkpoint name resolved against the
+    #   model/project roots.
+    # @param num_view Number of GraspNet approach-direction views used to construct the trained
+    #   network.
+    # @param startup_timeout_s Startup timeout s in seconds.
+    # @details Invokes `self._process.start` on the owned/configured resources.
+    # @throws RuntimeError Raised with `message.get('error', 'GraspNet worker failed to start')`.
     def __init__(self, checkpoint: Path, num_view: int, startup_timeout_s: float = 120.0):
         self._close_lock = threading.Lock()
         self._closed = False
@@ -146,6 +166,41 @@ class GraspNetWorker:
             self.close(force=True)
             raise RuntimeError(message.get("error", "GraspNet worker failed to start"))
 
+    ## @brief Send one measured inference request through the bounded owned worker protocol.
+    # @param color_bgr Color image in BGR pixel order.
+    # @param depth_mm Measured depth image expressed in millimetres.
+    # @param K Camera intrinsic matrix, with focal lengths/principal point expressed in pixels.
+    # @param num_point Number of observed points sampled into each GraspNet inference input.
+    # @param min_depth Minimum accepted observed camera-axis depth in metres.
+    # @param max_depth Maximum accepted observed camera-axis depth in metres.
+    # @param collision_thresh Model-free occupied-volume collision threshold; nonpositive values
+    #   disable that filter.
+    # @param voxel_size Point-cloud voxel size in metres.
+    # @param bbox_xyxy Optional target XYXY bounding box in original-image pixels.
+    # @param target_margin_px Target margin px in image pixels.
+    # @param target_expand_ratio Bounding-box size multiplier for associating grasp centers with
+    #   the selected target.
+    # @param max_grasp_width_m Max grasp width m in metres in the operation declared coordinate
+    #   frame.
+    # @param max_grasp_depth_m Max grasp depth m in metres in the operation declared coordinate
+    #   frame.
+    # @param timeout_s Maximum wait/age in seconds for this explicit operation.
+    # @param include_diagnostics Whether to retain and return the additional decoded/intermediate
+    #   inference snapshots.
+    # @param target_mask Observed target segmentation mask in the original image grid.
+    # @param mask_source Evidence label distinguishing measured segmentation from fallback mask
+    #   geometry.
+    # @param target_roi Measured target region and inference-input selection metadata.
+    # @param minimum_grasp_depth_m Minimum grasp depth m in metres in the operation declared
+    #   coordinate frame.
+    # @param cloud_collision Optional configured native box or URDF convex-gripper collision model
+    #   and dimensions.
+    # @return `message` with declared type dict[str, Any].
+    # @details Invokes `self._connection.send` on the owned/configured resources.
+    # @throws RuntimeError Raised with `'GraspNet worker is not running'`.
+    # @throws RuntimeError Raised with `message['error']`.
+    # @throws RuntimeError Raised with `f'Unexpected GraspNet worker response:
+    #   {message.get('type')}'`.
     def infer(
         self,
         color_bgr: np.ndarray,
@@ -201,9 +256,19 @@ class GraspNetWorker:
             raise RuntimeError(f"Unexpected GraspNet worker response: {message.get('type')}")
         return message
 
+    ## @brief Check whether the owned worker process is still alive.
+    # @return Boolean result of `not self._closed and self._process.is_alive()`.
     def is_alive(self) -> bool:
         return not self._closed and self._process.is_alive()
 
+    ## @brief Request bounded worker warmup and retain its reported CUDA allocation/reservation
+    #   counters.
+    # @param num_point Number of observed points sampled into each GraspNet inference input.
+    # @param timeout_s Maximum wait/age in seconds for this explicit operation.
+    # @details Updates stored `last_warmup_memory`.
+    # @details Invokes `self._connection.send` on the owned/configured resources.
+    # @throws RuntimeError Raised with `'GraspNet worker is not running'`.
+    # @throws RuntimeError Raised with `message.get('error', 'GraspNet warmup failed')`.
     def warmup(self, num_point: int, timeout_s: float) -> None:
         if not self.is_alive():raise RuntimeError('GraspNet worker is not running')
         self._connection.send({'type': 'warmup', 'num_point': int(num_point)})
@@ -212,6 +277,14 @@ class GraspNetWorker:
             raise RuntimeError(message.get('error', 'GraspNet warmup failed'))
         self.last_warmup_memory={key:message[key] for key in ('cuda_allocated_bytes','cuda_reserved_bytes')}
 
+    ## @brief Wait for the matching inference response within the current cancellation/deadline
+    #   guards.
+    # @param timeout_s Maximum wait/age in seconds for this explicit operation.
+    # @param operation Operation name included in worker timeout/cancellation/error diagnostics.
+    # @return Result of `self._connection.recv()` as dict[str, Any].
+    # @throws RuntimeError Raised with `f'{operation} process exited with code
+    #   {self._process.exitcode}'`.
+    # @throws TimeoutError Raised with `f'{operation} exceeded {timeout_s:.1f}s'`.
     def _receive(self, timeout_s: float, operation: str) -> dict[str, Any]:
         deadline = time.monotonic() + float(timeout_s)
         while time.monotonic() < deadline:
@@ -221,12 +294,21 @@ class GraspNetWorker:
                 raise RuntimeError(f"{operation} process exited with code {self._process.exitcode}")
         raise TimeoutError(f"{operation} exceeded {timeout_s:.1f}s")
 
+    ## @brief Stop the owned GraspNet worker and release its IPC resources.
+    # @param force Whether cleanup may forcibly terminate a nonresponsive owned worker.
+    # @details Updates stored `_closed`.
     def close(self, force: bool = False) -> None:
         with self._close_lock:
             if self._closed:return
             self._closed=True
             self._close(force)
 
+    ## @brief Stop the owned inference process, escalating termination within bounded joins and
+    #   closing its pipe.
+    # @param force Whether cleanup may forcibly terminate a nonresponsive owned worker.
+    # @details Invokes `self._connection.send`, `self._process.terminate`, `self._process.kill` on
+    #   the owned/configured resources.
+    # @throws RuntimeError Raised with `'GraspNet worker did not exit'`.
     def _close(self, force: bool) -> None:
         if getattr(self, "_process", None) is None:
             return

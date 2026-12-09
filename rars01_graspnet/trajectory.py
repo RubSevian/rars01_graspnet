@@ -1,3 +1,5 @@
+## @file trajectory.py
+# @brief Small joint-space trajectory helpers for direct-SDK calibration motion.
 """Small joint-space trajectory helpers for direct-SDK calibration motion."""
 from __future__ import annotations
 
@@ -7,6 +9,17 @@ from scipy.spatial.transform import Rotation
 from .ik import solve_pose_ik
 
 
+## @brief Generate minimum-jerk joint samples satisfying duration, command rate and maximum
+#   sample-step bounds.
+# @param start Initial arm joint configuration in radians; shape must match the target.
+# @param target Target value/pose in the frame and model order declared by this operation.
+# @param duration_s Requested trajectory or measurement duration in seconds.
+# @param rate_hz Requested update frequency in hertz.
+# @param max_joint_step_rad Maximum admitted change between adjacent joint samples in radians.
+# @return Joint-angle sample array in radians, excluding the initial pose and including the exact
+#   target, with duration/rate/maximum-step sampling bounds.
+# @throws ValueError Raised with `'Trajectory endpoints must have matching shapes'`.
+# @throws ValueError Raised with `'Trajectory duration, rate and max step must be positive'`.
 def minimum_jerk_samples(start, target, duration_s: float, rate_hz: float,
                          max_joint_step_rad: float) -> np.ndarray:
     start = np.asarray(start, dtype=np.float64)
@@ -26,6 +39,13 @@ def minimum_jerk_samples(start, target, duration_s: float, rate_hz: float,
     return start + blend[:, None] * delta
 
 
+## @brief Minimum-jerk translation plus SO(3) geodesic rotation.
+# @param start Starting homogeneous Cartesian pose with translation in metres.
+# @param target Target value/pose in the frame and model order declared by this operation.
+# @param duration_s Requested trajectory or measurement duration in seconds.
+# @param rate_hz Requested update frequency in hertz.
+# @return Result of `tuple(result)` as tuple[np.ndarray, ...].
+# @throws ValueError Raised with `'Cartesian trajectory duration and rate must be positive'`.
 def cartesian_geodesic_samples(start: np.ndarray, target: np.ndarray,
                                duration_s: float, rate_hz: float) -> tuple[np.ndarray, ...]:
     """Minimum-jerk translation plus SO(3) geodesic rotation."""
@@ -48,6 +68,24 @@ def cartesian_geodesic_samples(start: np.ndarray, target: np.ndarray,
     return tuple(result)
 
 
+## @brief Track an SE(3) path with local sequential IK and reject branch jumps.
+# @param kinematics Configured URDF chain providing forward kinematics and mechanical joint limits.
+# @param start_joints Initial joint-angle configuration in radians.
+# @param target Target value/pose in the frame and model order declared by this operation.
+# @param duration_s Requested trajectory or measurement duration in seconds.
+# @param rate_hz Requested update frequency in hertz.
+# @param max_joint_step_rad Maximum admitted change between adjacent joint samples in radians.
+# @param joint_margin_rad Required margin inside each joint bound in radians.
+# @param position_tolerance_m Maximum qualified Cartesian position residual in metres.
+# @param rotation_tolerance_deg Maximum qualified orientation residual in degrees.
+# @param null_gain Gain of the joint-limit avoidance term projected into the IK null space.
+# @return Result of `np.asarray(joints, dtype=np.float64)` as np.ndarray.
+# @throws ValueError Raised with `'Cartesian null gain must be non-negative'`.
+# @throws RuntimeError Raised with `f'Cartesian trajectory IK failed at {index}/{len(poses)}:
+#   position={solution.position_error_m * 1000:.2f} mm, rotation={solution.rotation_error_deg:.2f}
+#   deg'`.
+# @throws RuntimeError Raised with `f'Cartesian trajectory branch jump at {index}/{len(poses)}:
+#   {step:.4f} rad > {max_joint_step_rad:.4f} rad'`.
 def track_cartesian_trajectory(
     kinematics, start_joints, target: np.ndarray, *, duration_s: float,
     rate_hz: float, max_joint_step_rad: float, joint_margin_rad: float,
@@ -87,6 +125,25 @@ def track_cartesian_trajectory(
     return np.asarray(joints, dtype=np.float64)
 
 
+## @brief Generate distinct calibration joint targets within margins, TCP height and displacement
+#   bounds.
+# @param seed Verified initial arm joint configuration in radians for bounded calibration sampling.
+# @param lower Lower joint-angle bounds in radians.
+# @param upper Upper joint-angle bounds in radians.
+# @param amplitudes Per-joint angular sampling amplitudes in radians around the calibration seed.
+# @param count Number of requested samples/items, subject to the function explicit bounds.
+# @param kinematics Configured URDF chain used to qualify sampled calibration target
+#   height/displacement.
+# @param margin_rad Margin rad in radians.
+# @param min_tcp_z_m Min tcp z m in metres in the operation declared coordinate frame.
+# @param max_tcp_translation_m Max tcp translation m in metres in the operation declared coordinate
+#   frame.
+# @return List of the requested number of distinct six-joint targets in radians; insufficient
+#   qualified candidates raise RuntimeError.
+# @throws ValueError Raised with `'Current seed pose is too close to a configured URDF joint
+#   limit'`.
+# @throws RuntimeError Raised with `f'Could generate only {len(targets)}/{count} calibration
+#   targets; reduce count/margins or amplitudes'`.
 def calibration_joint_targets(seed, lower, upper, amplitudes, count: int,
                               kinematics, *, margin_rad: float,
                               min_tcp_z_m: float,
@@ -123,6 +180,10 @@ def calibration_joint_targets(seed, lower, upper, amplitudes, count: int,
     return targets
 
 
+## @brief Evaluate the base-specific radical-inverse sequence used for calibration pose sampling.
+# @param index Zero-based index into the configured sequence/model slots.
+# @param base Integer radix of the deterministic radical-inverse sequence.
+# @return `result` with declared type float.
 def _radical_inverse(index: int, base: int) -> float:
     result, fraction = 0.0, 1.0 / base
     while index:

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file grasp_pose_base_demo.py
+# @brief YOLO + GraspNet pose in base_link without executing a grasp trajectory.
 """YOLO + GraspNet pose in base_link without executing a grasp trajectory."""
 from __future__ import annotations
 
@@ -19,6 +21,16 @@ from rars01_graspnet.kinematics import RarsKinematics
 from rars01_graspnet.robot import robot_from_config
 
 
+## @brief Preview measured base-frame grasp geometry and dry IK, optionally moving to the explicitly
+#   authorized seed.
+# @details Invokes `robot.enable` on the owned/configured resources.
+# @throws RuntimeError Raised with `'This preview needs real joint feedback. Secure the
+#   already-positioned arm and pass --enable-feedback. The script holds the current pose and never
+#   moves it.'`.
+# @throws RuntimeError Raised with `'--move-to-seed requires explicit --execute'`.
+# @throws RuntimeError Raised with `f'Current pose is not zero/home; max error={error:.3f} rad
+#   (allowed {tolerance:.3f})'`.
+# @throws RuntimeError Raised with `'calibration.auto.seed_joints_rad is not configured'`.
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config")
@@ -179,6 +191,10 @@ def main() -> None:
         print("Robot disabled. No changed position target was sent.")
 
 
+## @brief Assemble a homogeneous pose matrix from a translation and rotation.
+# @param position Three-component Cartesian translation in metres in the declared input frame.
+# @param rotation Three-by-three orientation matrix placed in the homogeneous pose.
+# @return `transform` with declared type np.ndarray.
 def _pose_matrix(position: np.ndarray, rotation: np.ndarray) -> np.ndarray:
     transform = np.eye(4, dtype=np.float64)
     transform[:3, :3] = rotation
@@ -186,6 +202,9 @@ def _pose_matrix(position: np.ndarray, rotation: np.ndarray) -> np.ndarray:
     return transform
 
 
+## @brief Draw an outlined status label on the camera image.
+# @param image Image array in the camera pixel grid.
+# @param value Status text drawn as an outlined image label.
 def _draw_text(image: np.ndarray, value: str) -> None:
     cv2.putText(image, value, (15, 30), cv2.FONT_HERSHEY_SIMPLEX,
                 0.62, (0, 0, 0), 3, cv2.LINE_AA)
@@ -193,6 +212,10 @@ def _draw_text(image: np.ndarray, value: str) -> None:
                 0.62, (255, 255, 255), 1, cv2.LINE_AA)
 
 
+## @brief Project a positive-depth candidate center and mark it on the image.
+# @param image Image array in the camera pixel grid.
+# @param xyz Candidate metric XYZ position in camera coordinates for image projection.
+# @param K Camera intrinsic matrix, with focal lengths/principal point expressed in pixels.
 def _draw_candidate(image: np.ndarray, xyz: np.ndarray, K: np.ndarray) -> None:
     x, y, z = xyz
     if z <= 0:
@@ -202,6 +225,18 @@ def _draw_candidate(image: np.ndarray, xyz: np.ndarray, K: np.ndarray) -> None:
     cv2.drawMarker(image, pixel, (0, 0, 255), cv2.MARKER_CROSS, 24, 2)
 
 
+## @brief Evaluate and report pregrasp/grasp IK and execution blockers without sending motor
+#   commands.
+# @param kinematics Configured URDF FK/IK chain used to evaluate the selected grasp without motor
+#   commands.
+# @param T_grasp_base Homogeneous transform mapping grasp coordinates into base coordinates;
+#   translation is in metres.
+# @param current_joints Measured current arm joint angles in radians.
+# @param score Selected network grasp confidence used by the explicit execution-score check.
+# @param width_m Requested/modelled inner-jaw opening in metres.
+# @param max_width_m Max width m in metres in the operation declared coordinate frame.
+# @param planning IK, gripper-clearance, candidate-limit and execution-admission configuration.
+# @param safety Configured movement rate, joint-step and workspace admission limits.
 def _print_dry_ik(kinematics, T_grasp_base: np.ndarray, current_joints: np.ndarray,
                   score: float, width_m: float, max_width_m, planning: dict,
                   safety: dict) -> None:
@@ -268,6 +303,9 @@ def _print_dry_ik(kinematics, T_grasp_base: np.ndarray, current_joints: np.ndarr
         print(" -", reason)
 
 
+## @brief Print one IK solution's admission result, residuals and joint angles in radians/degrees.
+# @param name Stable identifier used in configuration lookup or diagnostics.
+# @param solution IK solution carrying success, successful starts, residuals and joint angles.
 def _print_ik_solution(name: str, solution) -> None:
     state = "OK" if solution.success else "FAILED"
     print(f"{name} IK: {state}, solutions={solution.successful_starts}, "

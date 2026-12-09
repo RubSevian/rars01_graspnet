@@ -1,8 +1,24 @@
+## @file grasp_ranking.py
+# @brief Offline-safe geometry and timing features for soft grasp ranking.
 """Offline-safe geometry and timing features for soft grasp ranking."""
 import numpy as np
 from .real_grasp_trajectory import waypoint_motion_samples
 
 
+## @brief Visible target PCA, gated by coverage, elongation and subsample agreement.
+# @param depth_mm Measured depth image expressed in millimetres.
+# @param K Camera intrinsic matrix, with focal lengths/principal point expressed in pixels.
+# @param mask Target/selection mask aligned with the corresponding image or point grid.
+# @param config Configuration mapping governing this component; values are validated by the owning
+#   loader.
+# @param mask_source Evidence label distinguishing measured segmentation from fallback mask
+#   geometry.
+# @param min_depth Minimum accepted observed camera-axis depth in metres.
+# @param max_depth Maximum accepted observed camera-axis depth in metres.
+# @return Depending on the accepted/rejected branch: `inactive(...)`, `dict(...)`.
+# @throws ValueError Raised with `'INVALID_SHAPE_INPUT'`.
+# @throws ValueError Raised with `'INVALID_SHAPE_VOXEL'`.
+# @throws ValueError Raised with `'INVALID_SHAPE_RATIO'`.
 def target_shape(depth_mm, K, mask, config, *, mask_source='segmentation', min_depth=.05, max_depth=1.):
     """Visible target PCA, gated by coverage, elongation and subsample agreement.
 
@@ -28,6 +44,10 @@ def target_shape(depth_mm, K, mask, config, *, mask_source='segmentation', min_d
     xyz=xyz[np.sort(indices)]
     lo,hi=np.quantile(xyz,[.02,.98],axis=0);xyz=xyz[np.all((xyz>=lo)&(xyz<=hi),axis=1)]
     if len(xyz)<int(config.get('shape_min_points',100)):return inactive('TOO_FEW_POINTS',points=len(xyz))
+    ## @brief Compute target covariance eigenvalues and the principal spatial axis.
+    # @param points Metric observed target XYZ points used to evaluate covariance and principal
+    #   direction.
+    # @return Tuple containing `values`, `vectors[:, -1]`.
     def pca(points):
         values,vectors=np.linalg.eigh(np.cov(points,rowvar=False))
         return values,vectors[:,-1]
@@ -42,6 +62,18 @@ def target_shape(depth_mm, K, mask, config, *, mask_source='segmentation', min_d
     return dict(active=confidence>0,confidence=confidence,reason='ELONGATED' if confidence>0 else 'AMBIGUOUS_SHAPE',**details)
 
 
+## @brief Quantized stream time from the same waypoint generator; excludes settling/HOME.
+# @param current Current measured arm joint configuration in radians.
+# @param pre Pregrasp joint configuration in radians.
+# @param approach Ordered approach joint waypoints in radians.
+# @param retreat Ordered retreat joint waypoints in radians.
+# @param robot Robot motion durations, command rate and per-joint velocity limits used to predict
+#   stream time.
+# @param retreat_speed_scale Positive speed multiplier no greater than one for retreat/return
+#   segments.
+# @return Result of `sum((len(waypoint_motion_samples(start, targets, duration, 1 / rate, vel)[0])
+#   / rate / scale for start, targets, duration, scale in phases))`.
+# @throws ValueError Raised with `'INVALID_RETREAT_SPEED_SCALE'`.
 def route_time(current, pre, approach, retreat, robot, retreat_speed_scale=1.):
     """Quantized stream time from the same waypoint generator; excludes settling/HOME.
 
@@ -58,6 +90,16 @@ def route_time(current, pre, approach, retreat, robot, retreat_speed_scale=1.):
                for start,targets,duration,scale in phases)
 
 
+## @brief Independent FK residuals at all commanded Cartesian waypoints; no IK solve.
+# @param ik Existing IK/FK checker used only to measure independent residuals, without solving.
+# @param pre_pose Base-frame pregrasp pose as XYZ metres and RPY radians for independent FK
+#   checking.
+# @param grasp_pose Cartesian grasp pose used for the independent FK residual check.
+# @param retreat_pose Cartesian retreat pose used for the independent FK residual check.
+# @param pre Pregrasp joint configuration in radians.
+# @param approach Ordered approach joint waypoints in radians.
+# @param retreat Ordered retreat joint waypoints in radians.
+# @return Result of `np.asarray(errors)`.
 def route_ik_errors(ik, pre_pose, grasp_pose, retreat_pose, pre, approach, retreat):
     """Independent FK residuals at all commanded Cartesian waypoints; no IK solve."""
     errors=[ik.fk_errors(pre_pose,pre)]

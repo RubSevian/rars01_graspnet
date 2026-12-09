@@ -1,3 +1,5 @@
+## @file orbbec_gemini2.py
+# @brief Orbbec Gemini 2 camera driver.
 """Orbbec Gemini 2 camera driver.
 
 OrbbecGemini2:
@@ -16,9 +18,23 @@ from typing import Optional, Tuple
 from .base import CameraDriver, CameraFrameError
 
 
+## @brief Expose original Orbbec frames, calibrated image decoding and bounded SDK queues.
 class OrbbecGemini2(CameraDriver):
     """Orbbec Gemini 2 RGB-D camera driver."""
 
+    ## @brief Validate Orbbec stream/alignment/queue settings and initialize unopened SDK resources.
+    # @param width Image width in pixels.
+    # @param height Image height in pixels.
+    # @param fps Requested camera acquisition frequency in frames per second.
+    # @param calib_dir Optional directory containing the camera's saved intrinsic/distortion
+    #   calibration.
+    # @param alignment Explicit requested depth-to-color alignment policy.
+    # @param sdk_queue_size Optional bounded Orbbec queue-size experiment; only 1, 2 or 10 frames
+    #   are accepted.
+    # @param sdk_config_path Source Orbbec SDK XML used to create the owned temporary queue
+    #   configuration.
+    # @throws ValueError Raised with `'Orbbec alignment must be auto, hardware, or software'`.
+    # @throws ValueError Raised with `'SDK queue experiment requires1,2 or10'`.
     def __init__(
         self,
         width: int = 1280,
@@ -53,6 +69,16 @@ class OrbbecGemini2(CameraDriver):
 
     # Lifecycle
 
+    ## @brief Open the camera pipeline.
+    # @details Updates stored `_queue_config`, `_sdk_context`, `_sdk_device`, `_pipeline`,
+    #   `active_alignment`, `_pending_frames`.
+    # @details Invokes `self._pipeline.start` on the owned/configured resources.
+    # @throws RuntimeError Raised with `f'pyorbbecsdk is not installed: {e}'`.
+    # @throws RuntimeError Raised with `f'Orbbec camera not found: {e}\n  Check USB connection and
+    #   udev permissions.\n  Permission quick fix: sudo chmod a+rw /dev/bus/usb/*/*'`.
+    # @throws RuntimeError Raised with `'Gemini 336 has no hardware-D2C profile for the requested
+    #   stream; set camera.alignment to auto or software'`.
+    # @throws RuntimeError Raised with `'Hardware D2C started but produced no RGB-D frames'`.
     def open(self) -> None:
         """Open the camera pipeline."""
         # Import first so native load errors stay visible.
@@ -170,6 +196,9 @@ class OrbbecGemini2(CameraDriver):
             os.dup2(saved, 2)
             os.close(saved)
 
+    ## @brief Stop the owned Orbbec SDK pipeline and release stream resources.
+    # @details Updates stored `_pipeline`, `_align_filter`, `_pending_frames`, `active_alignment`,
+    #   `_sdk_device`, `_sdk_context`.
     def close(self) -> None:
         if self._pipeline is not None:
             try:
@@ -186,6 +215,10 @@ class OrbbecGemini2(CameraDriver):
 
     # Frames
 
+    ## @brief Own one unprocessed SDK frameset; no alignment or image conversion.
+    # @return `frames if frames is not None else self._pipeline.wait_for_frames(500)`. Returns None
+    #   on the no-value branch.
+    # @details Updates stored `_pending_frames`.
     def acquire_frames(self):
         """Own one unprocessed SDK frameset; no alignment or image conversion."""
         if self._pipeline is None:
@@ -194,6 +227,11 @@ class OrbbecGemini2(CameraDriver):
         self._pending_frames = None
         return frames if frames is not None else self._pipeline.wait_for_frames(500)
 
+    ## @brief Extract original SDK timing fields from an owned frameset.
+    # @param frames Owned original camera frameset or requested frame count, according to the call
+    #   site.
+    # @return Mapping containing `color_system_ns`, `depth_system_ns`, `color_device_us`,
+    #   `depth_device_us`, `color_global_ns`, `depth_global_ns`. Returns None on the no-value branch.
     @staticmethod
     def frame_timing(frames):
         if frames is None:
@@ -201,6 +239,12 @@ class OrbbecGemini2(CameraDriver):
         try:
             cf,df=frames.get_color_frame(),frames.get_depth_frame()
             if cf is None or df is None:return None
+            ## @brief Read the SDK global acquisition timestamp in nanoseconds, using zero when
+            #   unavailable.
+            # @param frame Original SDK frame supplying an optional global acquisition timestamp in
+            #   microseconds.
+            # @return Depending on the accepted/rejected branch:
+            #   `int(frame.get_global_timestamp_us()) * 1000`, `0`.
             def global_stamp(frame):
                 try:return int(frame.get_global_timestamp_us())*1000
                 except (AttributeError,RuntimeError,TypeError,ValueError):return 0
@@ -211,6 +255,10 @@ class OrbbecGemini2(CameraDriver):
         except (AttributeError,TypeError,ValueError):
             return None
 
+    ## @brief Acquire and decode one aligned color/depth pair from the current pipeline.
+    # @return Depending on the accepted/rejected branch: `self.decode_frames(...)`, `tuple(None,
+    #   None)`.
+    # @details Updates stored `last_frame_timing`.
     def get_frame(self) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
         # Legacy synchronous interface, using exactly the same decoder as the
         # request-driven mission pump. No shared SDK/global configuration.
@@ -223,6 +271,12 @@ class OrbbecGemini2(CameraDriver):
             self._record_frame_failure(str(exc))
             return None,None
 
+    ## @brief Decode one owned SDK frameset while retaining its original timing metadata.
+    # @param frames Owned original camera frameset or requested frame count, according to the call
+    #   site.
+    # @return Depending on the accepted/rejected branch: `tuple(None, None)`, `tuple(color_bgr,
+    #   depth_mm)`.
+    # @details Updates stored `last_frame_timing`, `_depth_scale_mm`.
     def decode_frames(self, frames) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
         self.last_frame_timing = None
         if self._pipeline is None:
@@ -296,12 +350,18 @@ class OrbbecGemini2(CameraDriver):
 
     # Intrinsics
 
+    ## @brief Read the camera intrinsic matrix in pixel units.
+    # @return The stored `_K` value.
+    # @throws RuntimeError Raised with `'Camera is not open'`.
     @property
     def K(self) -> np.ndarray:
         if self._K is None:
             raise RuntimeError("Camera is not open")
         return self._K
 
+    ## @brief Read the camera lens-distortion coefficient array.
+    # @return The stored `_D` value.
+    # @throws RuntimeError Raised with `'Camera is not open'`.
     @property
     def D(self) -> np.ndarray:
         if self._D is None:
@@ -310,6 +370,14 @@ class OrbbecGemini2(CameraDriver):
 
     # Internals
 
+    ## @brief Build a config only from a device-approved HW D2C profile pair.
+    # @param Config SDK configuration type used to construct a device-approved stream
+    #   configuration.
+    # @param OBAlignMode Installed Orbbec alignment-mode enum used to request hardware
+    #   depth-to-color alignment.
+    # @param OBFormat Installed Orbbec pixel-format enum used to select the color profile.
+    # @param OBSensorType Installed Orbbec sensor-type enum identifying the color stream.
+    # @return `cfg`. Returns None on the no-value branch.
     def _hardware_d2c_config(self, Config, OBAlignMode, OBFormat, OBSensorType):
         """Build a config only from a device-approved HW D2C profile pair."""
         try:
@@ -341,6 +409,12 @@ class OrbbecGemini2(CameraDriver):
             print(f"[OrbbecGemini2] Hardware D2C unavailable: {exc}")
             return None
 
+    ## @brief Select a device-provided stream profile matching the requested formats.
+    # @param profiles Device-provided video-stream profiles queried in requested format preference
+    #   order.
+    # @param formats Accepted device pixel/depth format constants in preference order.
+    # @return Depending on the accepted/rejected branch: `profiles.get_video_stream_profile(...)`,
+    #   `profiles.get_default_video_stream_profile(...)`.
     def _profile(self, profiles, formats):
         for image_format in formats:
             try:
@@ -351,6 +425,8 @@ class OrbbecGemini2(CameraDriver):
                 continue
         return profiles.get_default_video_stream_profile()
 
+    ## @brief Load distortion; fall back to zeros for invalid calibration.
+    # @return Depending on the accepted/rejected branch: `np.zeros(...)`, `D.reshape(...)`.
     def _load_distortion(self) -> np.ndarray:
         """Load distortion; fall back to zeros for invalid calibration."""
         if self._calib_dir is not None:

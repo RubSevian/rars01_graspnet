@@ -1,8 +1,11 @@
+## @file test_contracts.py
+# @brief Exercise offline regressions for contracts.
 import numpy as np
 
 from rars01_graspnet.contracts import CameraIntrinsics, Header, RgbdFrame
 
 
+## @brief Verify rgbd contract carries ros ready metadata.
 def test_rgbd_contract_carries_ros_ready_metadata():
     header = Header(stamp_ns=123, frame_id="camera_color_optical_frame", sequence=4)
     frame = RgbdFrame(

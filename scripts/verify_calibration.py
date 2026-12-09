@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file verify_calibration.py
+# @brief Show the ArUco pose in base coordinates using the saved hand-eye matrix.
 """Show the ArUco pose in base coordinates using the saved hand-eye matrix."""
 from __future__ import annotations
 
@@ -15,6 +17,10 @@ from rars01_graspnet.kinematics import RarsKinematics
 from rars01_graspnet.robot import robot_from_config
 
 
+## @brief Hold the measured arm pose and display the calibrated marker position in base coordinates.
+# @details Invokes `robot.enable` on the owned/configured resources.
+# @throws RuntimeError Raised with `'Verification needs joint feedback; pass --enable-feedback
+#   after securing the robot'`.
 def main() -> None:
     parser = argparse.ArgumentParser(description="Verify RARS01 hand-eye calibration")
     parser.add_argument("--config")

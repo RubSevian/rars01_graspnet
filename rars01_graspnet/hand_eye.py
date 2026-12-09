@@ -1,3 +1,5 @@
+## @file hand_eye.py
+# @brief Collect and solve paired robot/camera hand-eye calibration transforms.
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -18,6 +20,7 @@ METHODS = {
 }
 
 
+## @brief Store camera-to-TCP calibration and stationary-marker translation/rotation RMS residuals.
 @dataclass(frozen=True)
 class HandEyeResult:
     # OpenCV returns camera -> gripper. Here gripper is the URDF End_link.
@@ -27,16 +30,30 @@ class HandEyeResult:
     method: str
 
 
+## @brief Retain aligned TCP/base, marker/camera and joint calibration sample sequences.
 @dataclass(frozen=True)
 class HandEyeSamples:
     T_tcp_base: tuple[np.ndarray, ...]
     T_marker_camera: tuple[np.ndarray, ...]
     joints: tuple[np.ndarray, ...]
 
+    ## @brief Read the number of retained Hand Eye Samples entries.
+    # @return Result of `len(self.T_tcp_base)` as int.
     def __len__(self) -> int:
         return len(self.T_tcp_base)
 
 
+## @brief Solve paired eye-in-hand transforms and score the stationary-marker residuals.
+# @param T_tcp_base Homogeneous transform mapping tcp coordinates into base coordinates;
+#   translation is in metres.
+# @param T_marker_camera Homogeneous transform mapping marker coordinates into camera coordinates;
+#   translation is in metres.
+# @param method Requested hand-eye solver name, normalized to the supported uppercase OpenCV
+#   method.
+# @return Depending on the accepted/rejected branch: `min(...)`, `HandEyeResult(...)`.
+# @throws ValueError Raised with `'Hand-eye calibration needs at least five paired samples'`.
+# @throws RuntimeError Raised with `'All OpenCV hand-eye solvers failed'`.
+# @throws ValueError Raised with `f'Unknown hand-eye method: {method}'`.
 def solve(T_tcp_base: list[np.ndarray], T_marker_camera: list[np.ndarray], method="TSAI") -> HandEyeResult:
     if len(T_tcp_base) != len(T_marker_camera) or len(T_tcp_base) < 5:
         raise ValueError("Hand-eye calibration needs at least five paired samples")
@@ -88,6 +105,13 @@ def solve(T_tcp_base: list[np.ndarray], T_marker_camera: list[np.ndarray], metho
     )
 
 
+## @brief Save the camera-to-TCP calibration and sample/method/error metadata to an NPZ file.
+# @param result Solved camera-to-TCP calibration and translation/rotation RMS residuals.
+# @param path Input/output filesystem path used by the operation.
+# @param sample_count Number of paired observations represented by the saved calibration.
+# @param method Requested hand-eye solver name, normalized to the supported uppercase OpenCV
+#   method.
+# @details Invokes `np.savez` on the owned/configured resources.
 def save(result: HandEyeResult, path: str | Path, sample_count: int, method: str) -> None:
     output = Path(path)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -99,6 +123,12 @@ def save(result: HandEyeResult, path: str | Path, sample_count: int, method: str
     )
 
 
+## @brief Load paired calibration transforms and joint samples, accepting a missing file as an empty
+#   collection.
+# @param path Input/output filesystem path used by the operation.
+# @return Depending on the accepted/rejected branch: `HandEyeSamples(...)`.
+# @throws ValueError Raised with `f'Invalid hand-eye sample transforms in {source}'`.
+# @throws ValueError Raised with `f'Invalid hand-eye joint samples in {source}'`.
 def load_samples(path: str | Path) -> HandEyeSamples:
     source = Path(path)
     if not source.exists():
@@ -114,6 +144,15 @@ def load_samples(path: str | Path) -> HandEyeSamples:
     return HandEyeSamples(tuple(tcp), tuple(marker), tuple(joints))
 
 
+## @brief Append one paired calibration sample and atomically replace the NPZ sample file.
+# @param path Input/output filesystem path used by the operation.
+# @param T_tcp_base Homogeneous transform mapping tcp coordinates into base coordinates;
+#   translation is in metres.
+# @param T_marker_camera Homogeneous transform mapping marker coordinates into camera coordinates;
+#   translation is in metres.
+# @param joints Measured arm joint angles in radians; only the first six arm coordinates are saved.
+# @return Result of `len(tcp)` as int.
+# @details Invokes `np.savez` on the owned/configured resources.
 def append_sample(path: str | Path, T_tcp_base: np.ndarray,
                   T_marker_camera: np.ndarray, joints: np.ndarray) -> int:
     samples = load_samples(path)
@@ -128,16 +167,30 @@ def append_sample(path: str | Path, T_tcp_base: np.ndarray,
     return len(tcp)
 
 
+## @brief Load the saved homogeneous camera-to-TCP calibration transform.
+# @param path Input/output filesystem path used by the operation.
+# @return Result of `np.asarray(data['T_camera_tcp'], dtype=np.float64)` as np.ndarray.
 def load(path: str | Path) -> np.ndarray:
     with np.load(path, allow_pickle=False) as data:
         return np.asarray(data["T_camera_tcp"], dtype=np.float64)
 
 
+## @brief T_camera_base = T_tcp_base @ T_camera_tcp.
+# @param T_tcp_base Homogeneous transform mapping tcp coordinates into base coordinates;
+#   translation is in metres.
+# @param T_camera_tcp Homogeneous transform mapping camera coordinates into tcp coordinates;
+#   translation is in metres.
+# @return `np.asarray(T_tcp_base) @ np.asarray(T_camera_tcp)` with declared type np.ndarray.
 def camera_to_base(T_tcp_base: np.ndarray, T_camera_tcp: np.ndarray) -> np.ndarray:
     """T_camera_base = T_tcp_base @ T_camera_tcp."""
     return np.asarray(T_tcp_base) @ np.asarray(T_camera_tcp)
 
 
+## @brief Build a homogeneous transform from a 3D position and rotation matrix.
+# @param position_m Position m in metres in the operation declared coordinate frame.
+# @param rotation Three-by-three orientation matrix placed in the homogeneous pose.
+# @return `transform` with declared type np.ndarray.
+# @throws ValueError Raised with `'Pose contains NaN or infinity'`.
 def pose_transform(position_m: np.ndarray, rotation: np.ndarray) -> np.ndarray:
     """Build a homogeneous transform from a 3D position and rotation matrix."""
     position = np.asarray(position_m, dtype=np.float64).reshape(3)
@@ -150,6 +203,15 @@ def pose_transform(position_m: np.ndarray, rotation: np.ndarray) -> np.ndarray:
     return transform
 
 
+## @brief Transform a GraspNet pose from the camera optical frame to base_link.
+# @param T_tcp_base Homogeneous transform mapping tcp coordinates into base coordinates;
+#   translation is in metres.
+# @param T_camera_tcp Homogeneous transform mapping camera coordinates into tcp coordinates;
+#   translation is in metres.
+# @param position_camera_m Position camera m in metres in the operation declared coordinate frame.
+# @param rotation_camera Candidate grasp orientation matrix in the capture camera frame.
+# @return `camera_to_base(T_tcp_base, T_camera_tcp) @ pose_transform(position_camera_m,
+#   rotation_camera)` with declared type np.ndarray.
 def grasp_to_base(T_tcp_base: np.ndarray, T_camera_tcp: np.ndarray,
                   position_camera_m: np.ndarray, rotation_camera: np.ndarray) -> np.ndarray:
     """Transform a GraspNet pose from the camera optical frame to base_link."""

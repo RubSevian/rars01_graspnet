@@ -1,3 +1,5 @@
+## @file grasp.py
+# @brief Visual grasping demo with selectable GraspNet or central-mask estimation.
 """
 Visual grasping demo with selectable GraspNet or central-mask estimation.
 
@@ -36,6 +38,9 @@ GRASPNET_ROOT = Path(os.environ.get(
 )).expanduser().resolve()
 
 
+## @brief Prioritize the project and configured GraspNet import directories in the Python module
+#   search path.
+# @details Invokes `sys.path.remove` on the owned/configured resources.
 def _prepare_imports() -> None:
     project_root = str(PROJECT_ROOT)
     if project_root in sys.path:
@@ -93,6 +98,13 @@ from rars01_graspnet.real_grasp_ik import IkChecker, IkSolution, _plan_cartesian
 _PARALLEL_FLIP_X = np.diag([1.0, -1.0, -1.0]).astype(np.float64)
 
 
+## @brief Wait for planned motion and surface failures from the adapter's background control loop.
+# @param controller Running pose controller whose sender thread and transport health must complete
+#   successfully.
+# @param duration Requested motion duration in seconds.
+# @param extra Additional completion wait allowance in seconds beyond the planned motion duration.
+# @throws RuntimeError Raised with `f'RARS01 control loop failed: {failure}'`.
+# @throws RuntimeError Raised with `'RARS01 control loop stopped unexpectedly'`.
 def _wait_motion(controller: Any, duration: float, extra: float = 0.6) -> None:
     thread = getattr(controller, "_send_thread", None)
     if thread is not None and thread.is_alive():
@@ -112,12 +124,29 @@ def _wait_motion(controller: Any, duration: float, extra: float = 0.6) -> None:
         raise RuntimeError("RARS01 control loop stopped unexpectedly")
 
 
+## @brief Measure the principal relative rotation angle between two rotation matrices in radians.
+# @param target Target value/pose in the frame and model order declared by this operation.
+# @param actual Actual end-frame rotation matrix compared with the desired rotation.
+# @return Result of `float(np.arccos(cosine))` as float.
 def _rotation_error_rad(target: np.ndarray, actual: np.ndarray) -> float:
     relative = np.asarray(target, dtype=np.float64).T @ np.asarray(actual, dtype=np.float64)
     cosine = float(np.clip((np.trace(relative) - 1.0) * 0.5, -1.0, 1.0))
     return float(np.arccos(cosine))
 
 
+## @brief Require fresh, stable measured End_link feedback before the next stage.
+# @param controller Running pose controller exposing the active arm transport and planned command
+#   target.
+# @param grasp_driver Driver supplying measured arm/FK state for independent stage-completion
+#   checks.
+# @param target6d Desired End-link base-frame pose as XYZ metres and RPY radians.
+# @param target_joints Target arm joint angles in radians in the configured six-joint order.
+# @param planned_duration_s Planned duration s in seconds.
+# @param started_at Host-monotonic start time in seconds of the current motion stage.
+# @param feedback_cfg Measured FK, angular-speed, stable-time and maximum-feedback-age completion
+#   limits.
+# @param label Human-readable operation label used in diagnostics.
+# @return True if qualification succeeds; False if an explicit rejection branch is reached.
 def _wait_rars_end_link(
     controller: Any,
     grasp_driver: GraspDriver,
@@ -223,6 +252,10 @@ def _wait_rars_end_link(
     return False
 
 
+## @brief Move to ready and report an IK/path creation failure to the caller.
+# @param controller Running pose controller used to move toward the configured ready pose.
+# @param ready_cfg Configured ready/scan pose and its planned motion duration.
+# @return True if qualification succeeds; False if an explicit rejection branch is reached.
 def _move_ready(controller: Any, ready_cfg: dict[str, Any]) -> bool:
     """Move to ready and report an IK/path creation failure to the caller."""
     duration = float(ready_cfg.get("duration", 3.0))
@@ -245,6 +278,24 @@ def _move_ready(controller: Any, ready_cfg: dict[str, Any]) -> bool:
 
 
 
+## @brief Execute open, pregrasp, approach, grasp and retreat stages with the configured completion
+#   checks.
+# @param controller Running pose controller used for explicit pregrasp/approach/retreat motion
+#   stages.
+# @param grasp_driver Existing arm/gripper driver used for measured motion admission and explicit
+#   jaw commands.
+# @param grasp6d Grasp base-frame pose as XYZ metres and RPY radians.
+# @param pre6d Pregrasp base-frame pose as XYZ metres and RPY radians.
+# @param retreat6d Retreat base-frame pose as XYZ metres and RPY radians.
+# @param ready_cfg Configured ready/scan pose and its planned motion duration.
+# @param motion_cfg Configured pregrasp, approach, retreat and measured-feedback completion
+#   settings.
+# @param dry_run Whether the explicit demonstration omits the grasp execution stages.
+# @param joint_targets Optional prevalidated pregrasp/grasp/retreat arm joint targets in radians.
+# @param cartesian_joint_paths Optional admitted approach and retreat joint-waypoint sequences in
+#   radians.
+# @return Depending on the accepted/rejected branch: `False`, `_move_ready(controller, ready_cfg)
+#   and ok`.
 def _execute_grasp(
     controller: Any,
     grasp_driver: GraspDriver,
@@ -357,6 +408,10 @@ def _execute_grasp(
     return _move_ready(controller, ready_cfg) and ok
 
 
+## @brief Print the selected network grasp and canonicalized backend-specific TCP orientation.
+# @param grasp Selected network grasp with score, metric dimensions and camera-frame geometry.
+# @param robot_backend Selected robot convention used for TCP conversion and backend-specific
+#   admission.
 def _print_grasp(grasp: Grasp, robot_backend: str) -> None:
     rotation_fn = (
         graspnet_rotation_to_rars_tcp_rotation
@@ -373,6 +428,12 @@ def _print_grasp(grasp: Grasp, robot_backend: str) -> None:
 
 
 
+## @brief Choose the highest-confidence valid central-mask grasp matching the requested target
+#   class.
+# @param grasps Central-mask grasp records filtered for validity and requested class identity.
+# @param target_class Requested target class, or None to use the available target-selection policy.
+# @return `max(valid, key=lambda grasp: grasp.conf) if valid else None` with declared type
+#   Optional[GraspPose].
 def _select_central_mask_grasp(
     grasps: list[GraspPose], target_class: Optional[str]
 ) -> Optional[GraspPose]:
@@ -385,6 +446,11 @@ def _select_central_mask_grasp(
     return max(valid, key=lambda grasp: grasp.conf) if valid else None
 
 
+## @brief Adapt the upstream central-mask grasp axes to the shared executor.
+# @param grasp Valid central-mask grasp converted into the compatible network grasp representation.
+# @return Result of `Grasp(float(grasp.conf), float(grasp.jaw_width_m), 0.02, 0.02, rotation,
+#   np.asarray(grasp.position, dtype=np.float64), -1)` as Grasp.
+# @throws ValueError Raised with `'central-mask grasp is incomplete'`.
 def _central_mask_to_graspnet(grasp: GraspPose) -> Grasp:
     """Adapt the upstream central-mask grasp axes to the shared executor."""
     if grasp.position is None or grasp.rotation is None:
@@ -406,6 +472,17 @@ def _central_mask_to_graspnet(grasp: GraspPose) -> Grasp:
 
 
 
+## @brief Keep the mask opening axis while imposing an approach in base_link.
+# @param grasp Original network grasp copied before applying the requested base-frame approach
+#   convention.
+# @param T_cam2base Homogeneous transform mapping cam coordinates into base coordinates;
+#   translation is in metres.
+# @param approach_base Requested unit approach direction expressed in the arm base frame.
+# @return Result of `Grasp(float(grasp.score), float(grasp.width), float(grasp.height),
+#   float(grasp.depth), rotation, np.asarray(grasp.translation, dtype=np.float64),
+#   int(grasp.object_id))` as Grasp.
+# @throws ValueError Raised with `'central-mask opening axis is parallel to the requested
+#   approach'`.
 def _grasp_with_base_approach(
     grasp: Grasp,
     T_cam2base: np.ndarray,
@@ -440,6 +517,8 @@ def _grasp_with_base_approach(
     )
 
 
+## @brief Print the central-mask grasp's target, pixel direction, jaw width and metric position.
+# @param grasp Selected central-mask grasp whose target and measured geometry are printed.
 def _print_central_mask_grasp(grasp: GraspPose) -> None:
     print("\n[G] Central-mask grasp:")
     print(f"  class={grasp.class_name} conf={grasp.conf:.4f}")
@@ -453,6 +532,8 @@ def _print_central_mask_grasp(grasp: GraspPose) -> None:
 
 
 
+## @brief Parse and validate this tool command-line options.
+# @return Result of `parser.parse_args()` as argparse.Namespace.
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="GraspNet/central-mask robot grasp demo")
     parser.add_argument("--config", default=str(PROJECT_ROOT / "config" / "default.yaml"))
@@ -500,6 +581,25 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+## @brief Run the interactive configured grasp pipeline with candidate admission and explicit motion
+#   stages.
+# @return Depending on the accepted/rejected branch: `0`.
+# @details Invokes `grasp_driver.start`, `arm.disconnect` on the owned/configured resources.
+# @throws ValueError Raised with `"grasp_pipeline.mode must be 'graspnet' or 'central_mask'"`.
+# @throws ValueError Raised with `'central_mask mode requires YOLO; remove --no-yolo'`.
+# @throws ValueError Raised with `'insertion_depth_m must be between 0 and
+#   robot.rars01.max_grasp_depth_m'`.
+# @throws ValueError Raised with `'grasp_pipeline.grasp.ik_candidate_limit must be positive'`.
+# @throws ValueError Raised with `'cartesian_ik.waypoint_count must be between 2 and 100'`.
+# @throws ValueError Raised with `'cartesian_ik joint step thresholds must satisfy 0 < warn <=
+#   reject'`.
+# @throws ValueError Raised with `'candidate_selection weights must be non-negative and non-zero'`.
+# @throws ValueError Raised with `'candidate_selection.motion_normalization must be positive'`.
+# @throws ValueError Raised with `"grasp_pipeline.grasp.central_mask_approach must be 'camera_ray'
+#   or 'vertical'"`.
+# @throws ValueError Raised with `'Only robot.backend: rars01 is supported'`.
+# @throws RuntimeError Raised with `'Could not start the ready trajectory'`.
+# @throws RuntimeError Raised with `'GraspNet worker is unavailable'`.
 def main() -> int:
     args = parse_args()
     cfg = configure_camera(load_config(Path(args.config)), args)

@@ -1,3 +1,5 @@
+## @file grasp_geometry.py
+# @brief Grasp NMS and pose conversion; no neural-network/model imports.
 """Grasp NMS and pose conversion; no neural-network/model imports.
 
 Shared by the inference worker, the executable planner and GUI.
@@ -17,6 +19,13 @@ from .transforms import (
 )
 
 
+## @brief Run native GraspNet NMS, with an equivalent CPU fallback on Jetson.
+# @param grasps Network GraspGroup candidates to suppress by geometric pose overlap.
+# @param translation_thresh_m Translation thresh m in metres in the operation declared coordinate
+#   frame.
+# @param rotation_thresh_rad Rotation thresh rad in radians.
+# @return Depending on the accepted/rejected branch: `GraspGroup(...)`, `grasps.nms(...)`,
+#   `ranked[np.asarray(keep, dtype=np.int64)]`.
 def nms_grasp_group(
     grasps: GraspGroup,
     translation_thresh_m: float = 0.03,
@@ -55,6 +64,26 @@ def nms_grasp_group(
         return ranked[np.asarray(keep, dtype=np.int64)]
 
 
+## @brief Convert a network grasp to base-frame grasp/pregrasp/retreat poses with the configured TCP
+#   convention.
+# @param grasp Network grasp containing camera translation, rotation, metric width and insertion
+#   depth.
+# @param T_cam2base Homogeneous transform mapping cam coordinates into base coordinates;
+#   translation is in metres.
+# @param pregrasp_offset_m Pregrasp offset m in metres in the operation declared coordinate frame.
+# @param retreat_offset_m Retreat offset m in metres in the operation declared coordinate frame.
+# @param insertion_depth_m Insertion depth m in metres in the operation declared coordinate frame.
+# @param tcp_convention Selected grasp-to-TCP axis convention, including the RARS End-link geometry
+#   path.
+# @param T_grasp_tcp Homogeneous transform mapping grasp coordinates into tcp coordinates;
+#   translation is in metres.
+# @param allow_parallel_flip Whether the equivalent 180-degree parallel-jaw orientation may be
+#   considered.
+# @return Depending on the accepted/rejected branch:
+#   `transform_graspnet_grasp_to_end_link_base_with_retreat(...)`,
+#   `transform_grasp_pose_to_base_with_retreat(...)`.
+# @throws ValueError Raised with `'RARS01 End_link targets use GraspNet depth directly;
+#   insertion_depth_m must be 0'`.
 def grasp_to_base_poses(
     grasp: Grasp,
     T_cam2base: np.ndarray,

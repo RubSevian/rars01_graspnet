@@ -1,3 +1,5 @@
+## @file pose_controller.py
+# @brief Stream RARS pose trajectories while preserving separate gripper ownership.
 """Контроллер позы RARS01: локальная кинематика и поток целей POS/VEL.
 
 GraspDriver запускает transport и управляет гриппером в MIT. Здесь находятся
@@ -17,7 +19,17 @@ from .pinocchio_math import (
 )
 
 
+## @brief Plan and stream arm pose trajectories while GraspDriver retains gripper command ownership.
 class RarsPoseController:
+    ## @brief Validate position/velocity control and initialize FK/IK state and cancellable arm
+    #   target streaming.
+    # @param arm Existing arm adapter, or original arm thermal snapshot in the thermal-recording
+    #   helper.
+    # @param dt Control/update interval in seconds.
+    # @param arm_control_mode Explicit arm control mode; this controller accepts position/velocity
+    #   operation only.
+    # @throws ValueError Raised with `'RARS01 pose controller supports POS/VEL arm control only'`.
+    # @throws ValueError Raised with `'Controller dt must be positive and finite'`.
     def __init__(self, arm, dt=0.01, arm_control_mode="posvel"):
         if arm_control_mode != "posvel":
             raise ValueError("RARS01 pose controller supports POS/VEL arm control only")
@@ -43,6 +55,11 @@ class RarsPoseController:
         self._stop_send = threading.Event()
         self._vlim_override = None
 
+    ## @brief Called by the 100 Hz transport loop; gripper is owned by GraspDriver.
+    # @param _arm Unused compatibility argument accepted to match the existing callback, adapter or
+    #   regression-fixture signature.
+    # @param _dt Unused compatibility argument accepted to match the existing callback, adapter or
+    #   regression-fixture signature.
     def _loop_cb(self, _arm, _dt):
         """Called by the 100 Hz transport loop; gripper is owned by GraspDriver."""
         vlim = self._vlim_override
@@ -50,6 +67,19 @@ class RarsPoseController:
             vlim = self._arm_group._pv_vlim
         self._arm_group.send_pos_vel(self._q_target, vlim=vlim)
 
+    ## @brief Solve a reachable Cartesian target and start a timed joint-sample sender for its
+    #   geodesic route.
+    # @param x X coordinate in the function declared geometric frame.
+    # @param y Y coordinate in the function declared geometric frame.
+    # @param z Z coordinate in the function declared geometric frame.
+    # @param roll Roll angle in radians for the requested Cartesian orientation.
+    # @param pitch Pitch angle in radians for the requested Cartesian orientation.
+    # @param yaw Heading angle in radians in the associated map/vehicle frame.
+    # @param duration Requested motion duration in seconds.
+    # @return True if qualification succeeds; False if an explicit rejection branch is reached.
+    # @details Updates stored `_traj`, `_moving`, `_send_thread`.
+    # @details Invokes `self._stop_send.clear`, `self._send_thread.start` on the owned/configured
+    #   resources.
     def move_to_traj(self, x, y, z, roll=0.0, pitch=0.0, yaw=0.0, duration=2.0):
         if not self._running:
             return False
@@ -79,6 +109,9 @@ class RarsPoseController:
         self._send_thread.start()
         return True
 
+    ## @brief Ensure the old sender cannot overwrite targets of another motion.
+    # @details Updates stored `_moving`.
+    # @throws RuntimeError Raised with `'Trajectory sender did not stop'`.
     def _stop_sender(self):
         """Ensure the old sender cannot overwrite targets of another motion."""
         self._stop_send.set()
@@ -88,6 +121,9 @@ class RarsPoseController:
                 raise RuntimeError("Trajectory sender did not stop")
         self._moving = False
 
+    ## @brief Advance joint targets on the planned schedule until completion or sender cancellation.
+    # @param duration Requested motion duration in seconds.
+    # @details Updates stored `_moving`.
     def _send_loop(self, duration):
         interval = duration / len(self._traj) if self._traj else self._dt
         try:
@@ -99,6 +135,13 @@ class RarsPoseController:
         finally:
             self._moving = False
 
+    ## @brief Baseline joint minimum-jerk return plus up to 3 s feedback settling.
+    # @param max_vel Maximum home-return joint speed in radians per second.
+    # @param send_freq Requested home-return command frequency in hertz.
+    # @param settle_thresh Maximum measured home-position residual in radians during completion
+    #   qualification.
+    # @param timeout Maximum wait for this operation in seconds.
+    # @details Updates stored `_vlim_override`.
     def safe_home(self, max_vel=0.5, send_freq=50.0, settle_thresh=0.01, timeout=15.0):
         """Baseline joint minimum-jerk return plus up to 3 s feedback settling.
 
@@ -137,6 +180,9 @@ class RarsPoseController:
         finally:
             self._vlim_override = None
 
+    ## @brief Return the running controller home, disconnect its arm and clear its running state.
+    # @details Updates stored `_running`.
+    # @details Invokes `self.arm.disconnect` on the owned/configured resources.
     def end(self):
         if not self._running:
             return

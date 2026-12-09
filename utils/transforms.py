@@ -1,3 +1,5 @@
+## @file transforms.py
+# @brief Coordinate transform utilities.
 """Coordinate transform utilities."""
 import numpy as np
 
@@ -12,6 +14,11 @@ _ROT_X_PI = np.array(
 )
 
 
+## @brief Project a near-rotation matrix onto SO(3).
+# @param R Three-by-three matrix projected onto a proper orthogonal rotation.
+# @return Result of `R_ortho.astype(np.float64)` as np.ndarray.
+# @throws ValueError Raised with `f'rotation matrix must be (3, 3), got {R.shape}'`.
+# @throws ValueError Raised with `'rotation matrix contains non-finite values'`.
 def _nearest_rotation_matrix(R: np.ndarray) -> np.ndarray:
     """Project a near-rotation matrix onto SO(3)."""
     R = np.asarray(R, dtype=np.float64)
@@ -29,6 +36,15 @@ def _nearest_rotation_matrix(R: np.ndarray) -> np.ndarray:
     return R_ortho.astype(np.float64)
 
 
+## @brief Convert a 6D pose to a 4x4 homogeneous transform.
+# @param x X coordinate in the function declared geometric frame.
+# @param y Y coordinate in the function declared geometric frame.
+# @param z Z coordinate in the function declared geometric frame.
+# @param rx Cartesian pose roll angle in radians under the helper's Euler convention.
+# @param ry Cartesian pose pitch angle in radians under the helper's Euler convention.
+# @param rz Cartesian pose yaw angle in radians under the helper's Euler convention.
+# @param degrees Whether the supplied pose angles use degrees instead of the default radians.
+# @return `T` with declared type np.ndarray.
 def pose6d_to_mat4(x, y, z, rx, ry, rz, degrees=False) -> np.ndarray:
     """
     Convert a 6D pose to a 4x4 homogeneous transform.
@@ -72,6 +88,15 @@ def pose6d_to_mat4(x, y, z, rx, ry, rz, degrees=False) -> np.ndarray:
     return T
 
 
+## @brief Convert translation and quaternion to a 4x4 homogeneous transform.
+# @param x X coordinate in the function declared geometric frame.
+# @param y Y coordinate in the function declared geometric frame.
+# @param z Z coordinate in the function declared geometric frame.
+# @param qx X component of the XYZW quaternion.
+# @param qy Y component of the XYZW quaternion.
+# @param qz Z component of the XYZW quaternion.
+# @param qw W component of the XYZW quaternion.
+# @return `T` with declared type np.ndarray.
 def quat_to_mat4(x, y, z, qx, qy, qz, qw) -> np.ndarray:
     """
     Convert translation and quaternion to a 4x4 homogeneous transform.
@@ -98,6 +123,10 @@ def quat_to_mat4(x, y, z, qx, qy, qz, qw) -> np.ndarray:
     return T
 
 
+## @brief Convert a 4x4 transform to (x, y, z, rx, ry, rz) in radians.
+# @param T Homogeneous rigid pose with translation in metres converted into XYZ/RPY representation.
+# @return Tuple containing `float(x)`, `float(y)`, `float(z)`, `float(rpy[0])`, `float(rpy[1])`,
+#   `float(rpy[2])`.
 def mat4_to_pose6d(T: np.ndarray) -> tuple:
     """
     Convert a 4x4 transform to (x, y, z, rx, ry, rz) in radians.
@@ -107,6 +136,9 @@ def mat4_to_pose6d(T: np.ndarray) -> tuple:
     return float(x), float(y), float(z), float(rpy[0]), float(rpy[1]), float(rpy[2])
 
 
+## @brief Convert a rotation matrix to intrinsic ZYX Euler angles.
+# @param R Proper orientation matrix converted into ZYX Euler angles in radians.
+# @return Result of `np.array([rx, ry, rz], dtype=np.float64)` as np.ndarray.
 def rotation_matrix_to_euler_zyx(R: np.ndarray) -> np.ndarray:
     """Convert a rotation matrix to intrinsic ZYX Euler angles."""
     R = _nearest_rotation_matrix(R)
@@ -122,6 +154,9 @@ def rotation_matrix_to_euler_zyx(R: np.ndarray) -> np.ndarray:
     return np.array([rx, ry, rz], dtype=np.float64)
 
 
+## @brief Pick a stable equivalent TCP rotation for a parallel gripper.
+# @param R TCP orientation matrix whose equivalent parallel-jaw branch is canonicalized.
+# @return `alt if abs(alt_roll) < abs(roll) else R` with declared type np.ndarray.
 def canonicalize_parallel_gripper_tcp_rotation(R: np.ndarray) -> np.ndarray:
     """Pick a stable equivalent TCP rotation for a parallel gripper.
 
@@ -138,6 +173,13 @@ def canonicalize_parallel_gripper_tcp_rotation(R: np.ndarray) -> np.ndarray:
     return alt if abs(alt_roll) < abs(roll) else R
 
 
+## @brief Map grasp-frame axes to the parallel-gripper TCP frame.
+# @param grip_axis Three-dimensional grip direction used to construct the TCP orientation basis.
+# @param open_axis Three-dimensional jaw-opening direction used to construct the TCP orientation
+#   basis.
+# @param approach_axis Three-dimensional approach direction used to construct the TCP orientation
+#   basis.
+# @return `R` with declared type np.ndarray.
 def grasp_axes_to_tcp_rotation(
     grip_axis: np.ndarray,
     open_axis: np.ndarray,
@@ -182,6 +224,11 @@ def grasp_axes_to_tcp_rotation(
     return R
 
 
+## @brief Convert a [grip, open, approach] rotation matrix to parallel-gripper TCP rotation.
+# @param grasp_rotation Source grasp orientation matrix converted into the selected TCP axis
+#   convention.
+# @return Result of `grasp_axes_to_tcp_rotation(R[:, 0], R[:, 1], R[:, 2])` as np.ndarray.
+# @throws ValueError Raised with `f'grasp_rotation must be (3, 3), got {R.shape}'`.
 def grasp_rotation_to_tcp_rotation(grasp_rotation: np.ndarray) -> np.ndarray:
     """Convert a [grip, open, approach] rotation matrix to parallel-gripper TCP rotation."""
     R = np.asarray(grasp_rotation, dtype=np.float64)
@@ -190,6 +237,13 @@ def grasp_rotation_to_tcp_rotation(grasp_rotation: np.ndarray) -> np.ndarray:
     return grasp_axes_to_tcp_rotation(R[:, 0], R[:, 1], R[:, 2])
 
 
+## @brief Transform a camera grasp into base coordinates and canonicalize its parallel-jaw
+#   orientation.
+# @param position_cam XYZ translation in metres in the capture camera coordinate frame.
+# @param tcp_rotation_cam TCP orientation matrix expressed in the capture camera frame.
+# @param T_cam2base Homogeneous transform mapping cam coordinates into base coordinates;
+#   translation is in metres.
+# @return `T_grasp_base` with declared type np.ndarray.
 def _make_grasp_base_transform(
     position_cam: np.ndarray,
     tcp_rotation_cam: np.ndarray,
@@ -204,12 +258,24 @@ def _make_grasp_base_transform(
     return T_grasp_base
 
 
+## @brief Copy a pose and subtract the requested metric offset along its tool X axis.
+# @param T Homogeneous pose copied before subtracting the metric tool-X offset.
+# @param offset_m Offset m in metres in the operation declared coordinate frame.
+# @return `T_offset` with declared type np.ndarray.
 def _offset_along_tool_x(T: np.ndarray, offset_m: float) -> np.ndarray:
     T_offset = T.copy()
     T_offset[:3, 3] = T[:3, 3] - T[:3, 0] * float(offset_m)
     return T_offset
 
 
+## @brief Convert a camera-frame grasp pose to base-frame grasp/pregrasp poses.
+# @param position_cam XYZ translation in metres in the capture camera coordinate frame.
+# @param tcp_rotation_cam TCP orientation matrix expressed in the capture camera frame.
+# @param T_cam2base Homogeneous transform mapping cam coordinates into base coordinates;
+#   translation is in metres.
+# @param pregrasp_offset_m Pregrasp offset m in metres in the operation declared coordinate frame.
+# @param insertion_depth_m Insertion depth m in metres in the operation declared coordinate frame.
+# @return Tuple containing `mat4_to_pose6d(T_grasp_base)`, `mat4_to_pose6d(T_pregrasp_base)`.
 def transform_grasp_pose_to_base(
     position_cam: np.ndarray,
     tcp_rotation_cam: np.ndarray,
@@ -224,6 +290,16 @@ def transform_grasp_pose_to_base(
     return mat4_to_pose6d(T_grasp_base), mat4_to_pose6d(T_pregrasp_base)
 
 
+## @brief Convert a camera-frame grasp pose to base-frame grasp, pregrasp, and retreat poses.
+# @param position_cam XYZ translation in metres in the capture camera coordinate frame.
+# @param tcp_rotation_cam TCP orientation matrix expressed in the capture camera frame.
+# @param T_cam2base Homogeneous transform mapping cam coordinates into base coordinates;
+#   translation is in metres.
+# @param pregrasp_offset_m Pregrasp offset m in metres in the operation declared coordinate frame.
+# @param retreat_offset_m Retreat offset m in metres in the operation declared coordinate frame.
+# @param insertion_depth_m Insertion depth m in metres in the operation declared coordinate frame.
+# @return Tuple containing `mat4_to_pose6d(T_grasp_base)`, `mat4_to_pose6d(T_pregrasp_base)`,
+#   `mat4_to_pose6d(T_retreat_base)`.
 def transform_grasp_pose_to_base_with_retreat(
     position_cam: np.ndarray,
     tcp_rotation_cam: np.ndarray,
@@ -240,6 +316,21 @@ def transform_grasp_pose_to_base_with_retreat(
     return mat4_to_pose6d(T_grasp_base), mat4_to_pose6d(T_pregrasp_base), mat4_to_pose6d(T_retreat_base)
 
 
+## @brief Transform a grasp-center pose when the TCP is offset from jaw center.
+# @param position_cam XYZ translation in metres in the capture camera coordinate frame.
+# @param grasp_rotation_cam GraspNet grasp orientation matrix expressed in the capture camera
+#   frame.
+# @param T_cam2base Homogeneous transform mapping cam coordinates into base coordinates;
+#   translation is in metres.
+# @param T_grasp_tcp Homogeneous transform mapping grasp coordinates into tcp coordinates;
+#   translation is in metres.
+# @param pregrasp_offset_m Pregrasp offset m in metres in the operation declared coordinate frame.
+# @param retreat_offset_m Retreat offset m in metres in the operation declared coordinate frame.
+# @param insertion_depth_m Insertion depth m in metres in the operation declared coordinate frame.
+# @param allow_parallel_flip Whether the equivalent 180-degree parallel-jaw orientation may be
+#   considered.
+# @return Tuple containing `mat4_to_pose6d(T_grasp_base @ T_tcp_grasp)`,
+#   `mat4_to_pose6d(T_pregrasp_base @ T_tcp_grasp)`, `mat4_to_pose6d(T_retreat_base @ T_tcp_grasp)`.
 def transform_grasp_frame_to_tcp_base_with_retreat(
     position_cam: np.ndarray,
     grasp_rotation_cam: np.ndarray,
@@ -278,6 +369,24 @@ def transform_grasp_frame_to_tcp_base_with_retreat(
     )
 
 
+## @brief Map a GraspNet grasp front edge to RARS01 ``End_link`` poses.
+# @param position_cam XYZ translation in metres in the capture camera coordinate frame.
+# @param grasp_rotation_cam GraspNet grasp orientation matrix expressed in the capture camera
+#   frame.
+# @param grasp_depth_m Grasp depth m in metres in the operation declared coordinate frame.
+# @param T_cam2base Homogeneous transform mapping cam coordinates into base coordinates;
+#   translation is in metres.
+# @param T_grasp_End_link Homogeneous transform mapping grasp coordinates into End_link
+#   coordinates; translation is in metres.
+# @param pregrasp_offset_m Pregrasp offset m in metres in the operation declared coordinate frame.
+# @param retreat_offset_m Retreat offset m in metres in the operation declared coordinate frame.
+# @param allow_parallel_flip Whether the equivalent 180-degree parallel-jaw orientation may be
+#   considered.
+# @return Tuple containing `mat4_to_pose6d(T_end_base)`, `mat4_to_pose6d(T_pregrasp_base)`,
+#   `mat4_to_pose6d(T_retreat_base)`.
+# @throws ValueError Raised with `'grasp_depth_m must be a finite non-negative value'`.
+# @throws ValueError Raised with `'R_grasp_End_link must preserve the GraspNet approach axis:
+#   End_link +X must equal GraspNet +X'`.
 def transform_graspnet_grasp_to_end_link_base_with_retreat(
     position_cam: np.ndarray,
     grasp_rotation_cam: np.ndarray,
@@ -338,6 +447,12 @@ def transform_graspnet_grasp_to_end_link_base_with_retreat(
     )
 
 
+## @brief Convert a GraspNet rotation_matrix to parallel-gripper TCP rotation.
+# @param grasp_rotation Source grasp orientation matrix converted into the selected TCP axis
+#   convention.
+# @return Result of `_nearest_rotation_matrix(np.column_stack([R[:, 0], R[:, 1], np.cross(R[:, 0],
+#   R[:, 1])]))` as np.ndarray.
+# @throws ValueError Raised with `f'grasp_rotation must be (3, 3), got {R.shape}'`.
 def graspnet_rotation_to_tcp_rotation(grasp_rotation: np.ndarray) -> np.ndarray:
     """Convert a GraspNet rotation_matrix to parallel-gripper TCP rotation."""
     R = np.asarray(grasp_rotation, dtype=np.float64)
@@ -347,6 +462,12 @@ def graspnet_rotation_to_tcp_rotation(grasp_rotation: np.ndarray) -> np.ndarray:
     return _nearest_rotation_matrix(np.column_stack([R[:, 0], R[:, 1], np.cross(R[:, 0], R[:, 1])]))
 
 
+## @brief Map GraspNet axes to parallel RARS End_link: X=approach, Y=opening.
+# @param grasp_rotation Source grasp orientation matrix converted into the selected TCP axis
+#   convention.
+# @return Result of `_nearest_rotation_matrix(np.column_stack([R[:, 0], R[:, 1], np.cross(R[:, 0],
+#   R[:, 1])]))` as np.ndarray.
+# @throws ValueError Raised with `f'grasp_rotation must be (3, 3), got {R.shape}'`.
 def graspnet_rotation_to_rars_tcp_rotation(grasp_rotation: np.ndarray) -> np.ndarray:
     """Map GraspNet axes to parallel RARS End_link: X=approach, Y=opening."""
     R = np.asarray(grasp_rotation, dtype=np.float64)

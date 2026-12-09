@@ -1,3 +1,5 @@
+## @file ordinary_grasp_pipeline.py
+# @brief Ordinary grasp test.
 """
 Ordinary grasp test.
 
@@ -35,6 +37,14 @@ from utils.transforms import canonicalize_parallel_gripper_tcp_rotation, rotatio
 clicked_point = {"u": -1, "v": -1}
 
 
+## @brief Record the left-click image pixel used by the ordinary grasp demonstration.
+# @param event OpenCV mouse event code; only a left-button press records the clicked pixel.
+# @param x Mouse event horizontal coordinate in original-image pixels.
+# @param y Mouse event vertical coordinate in original-image pixels.
+# @param flags Unused compatibility argument accepted to match the existing callback, adapter or
+#   regression-fixture signature.
+# @param param Unused compatibility argument accepted to match the existing callback, adapter or
+#   regression-fixture signature.
 def mouse_callback(event, x, y, flags, param):
     del flags, param
     if event == cv2.EVENT_LBUTTONDOWN:
@@ -43,6 +53,8 @@ def mouse_callback(event, x, y, flags, param):
         print(f"[Test] Clicked pixel: (u={x}, v={y})")
 
 
+## @brief Print object identity, metric jaw geometry and canonicalized grasp/TCP orientations.
+# @param grasp Central-mask grasp carrying target identity, metric geometry and TCP orientation.
 def print_best_grasp(grasp) -> None:
     tcp_rotation = canonicalize_parallel_gripper_tcp_rotation(grasp.tcp_rotation)
     print("\n[G] Best grasp:")
@@ -54,6 +66,7 @@ def print_best_grasp(grasp) -> None:
     print(f"  tcp_rpy={rotation_matrix_to_euler_zyx(tcp_rotation).tolist()}")
 
 
+## @brief Show central-mask grasp geometry estimated from live YOLO and measured depth.
 def main():
     config_path = PROJECT_ROOT / "config" / "default.yaml"
     models_dir = PROJECT_ROOT / "models"

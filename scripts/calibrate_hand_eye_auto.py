@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file calibrate_hand_eye_auto.py
+# @brief Automatic 50-pose eye-in-hand calibration using the direct RARS SDK.
 """Automatic 50-pose eye-in-hand calibration using the direct RARS SDK."""
 from __future__ import annotations
 
@@ -19,6 +21,16 @@ from rars01_graspnet.robot import robot_from_config
 from rars01_graspnet.trajectory import calibration_joint_targets
 
 
+## @brief Run explicitly authorized automatic hand-eye collection from a verified seed and solve its
+#   samples.
+# @details Invokes `robot.enable`, `save` on the owned/configured resources.
+# @throws RuntimeError Raised with `'Calibration seed is not configured. Find a real joint pose
+#   where ArUco is visible, then pass --seed-joints J1 J2 J3 J4 J5 J6 or set
+#   calibration.auto.seed_joints_rad.'`.
+# @throws RuntimeError Raised with `f'Current pose is not the configured zero/home pose; max
+#   error={start_error:.3f} rad'`.
+# @throws RuntimeError Raised with `'ArUco is not stable in the configured seed pose; sweep was not
+#   started'`.
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config")
@@ -181,6 +193,19 @@ def main() -> None:
           f"{result.rotation_rms_deg:.2f} deg")
 
 
+## @brief Hold the arm while waiting for post-settle consecutive marker detections or an operator
+#   abort.
+# @param camera Camera calibration/capture object consumed by the point-cloud preparation path.
+# @param detector Configured ArUco detector operating on the original camera frame and calibration.
+# @param robot Connected robot adapter used to maintain the measured arm hold while frames settle.
+# @param hold Measured arm joint angles in radians maintained while marker frames settle.
+# @param settle_s Host-monotonic settling duration in seconds before marker evidence is counted.
+# @param timeout_s Maximum wait/age in seconds for this explicit operation.
+# @param stable_needed Required number of consecutive visible marker observations after settling.
+# @param index Zero-based index into the configured sequence/model slots.
+# @param total Total number of planned automatic calibration poses used for progress display.
+# @return Depending on the accepted/rejected branch: `tuple(None, True)`, `tuple(latest, False)`,
+#   `tuple(None, False)`.
 def _wait_stable_marker(camera, detector, robot, hold, settle_s: float, timeout_s: float,
                         stable_needed: int, index: int, total: int):
     settle_until = time.monotonic() + settle_s
@@ -214,6 +239,9 @@ def _wait_stable_marker(camera, detector, robot, hold, settle_s: float, timeout_
     return None, False
 
 
+## @brief Derive a timestamped sibling backup path for a calibration file.
+# @param path Input/output filesystem path used by the operation.
+# @return Result of `path.with_name(f'{path.stem}.{stamp}.bak{path.suffix}')` as Path.
 def _backup_path(path: Path) -> Path:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     return path.with_name(f"{path.stem}.{stamp}.bak{path.suffix}")

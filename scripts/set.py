@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file set.py
+# @brief Reserved entry point for a future RARS01 pick-and-place workflow.
 """Reserved entry point for a future RARS01 pick-and-place workflow.
 
 The previous hardware-specific placement sequence is not a validated RARS01

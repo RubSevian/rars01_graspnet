@@ -1,3 +1,5 @@
+## @file aruco_pose.py
+# @brief Detect calibrated ArUco marker poses in the camera coordinate system.
 """ArUco 标记检测与位姿估计。"""
 from __future__ import annotations
 
@@ -8,6 +10,7 @@ import cv2
 import numpy as np
 
 
+## @brief Retain one ArUco marker ID and its homogeneous marker-to-camera pose.
 @dataclass
 class MarkerPose:
     """单个 ArUco 标记的检测结果。"""
@@ -15,6 +18,7 @@ class MarkerPose:
     T_marker2cam: np.ndarray   # (4, 4) 标记到相机坐标系的变换
 
 
+## @brief Detect a configured marker using explicit camera intrinsics and marker dimensions.
 class ArUcoDetector:
     """ArUco 标记检测器，返回最接近相机的目标标记的位姿。
 
@@ -24,6 +28,11 @@ class ArUcoDetector:
         target_marker_id: 指定只检测该 ID 的标记；None = 使用检测到的第一个
     """
 
+    ## @brief Configure the marker dictionary, physical square dimensions and compatible OpenCV
+    #   detector.
+    # @param marker_length_m Marker length m in metres in the operation declared coordinate frame.
+    # @param aruco_dict_id OpenCV predefined ArUco dictionary identifier.
+    # @param target_marker_id Requested marker ID, or None to accept the available detected marker.
     def __init__(
         self,
         marker_length_m: float = 0.05,
@@ -46,17 +55,30 @@ class ArUcoDetector:
             dtype=np.float64,
         )
 
+    ## @brief Create ArUco detector parameters using the installed OpenCV API variant.
+    # @return Depending on the accepted/rejected branch: `cv2.aruco.DetectorParameters(...)`,
+    #   `cv2.aruco.DetectorParameters_create(...)`.
     @staticmethod
     def _create_detector_params():
         if hasattr(cv2.aruco, "DetectorParameters"):
             return cv2.aruco.DetectorParameters()
         return cv2.aruco.DetectorParameters_create()
 
+    ## @brief Detect marker corners with the object API or the compatible legacy OpenCV entry point.
+    # @param gray Single-channel image used for marker detection.
+    # @return Depending on the accepted/rejected branch: `self._detector.detectMarkers(...)`,
+    #   `cv2.aruco.detectMarkers(...)`.
     def _detect_markers(self, gray: np.ndarray):
         if self._detector is not None:
             return self._detector.detectMarkers(gray)
         return cv2.aruco.detectMarkers(gray, self._dict, parameters=self._params)
 
+    ## @brief Solve a square marker pose, retrying iterative PnP when the preferred solver fails.
+    # @param corner Four ordered marker-corner coordinates in image pixels.
+    # @param K Camera intrinsic matrix, with focal lengths/principal point expressed in pixels.
+    # @param D Camera lens-distortion coefficients for the associated intrinsic calibration.
+    # @return Tuple of three-component Rodrigues rotation vector in radians and marker translation
+    #   in metres; (None, None) if both PnP attempts fail.
     def _estimate_pose(self, corner: np.ndarray, K: np.ndarray, D: np.ndarray):
         image_points = np.asarray(corner, dtype=np.float64).reshape(4, 2)
         ok, rvec, tvec = cv2.solvePnP(
@@ -77,6 +99,11 @@ class ArUcoDetector:
             return None, None
         return rvec.reshape(3), tvec.reshape(3)
 
+    ## @brief Detect the configured ArUco marker and estimate its calibrated camera-frame pose.
+    # @param bgr Color image in BGR pixel order.
+    # @param K Camera intrinsic matrix, with focal lengths/principal point expressed in pixels.
+    # @param D Camera lens-distortion coefficients for the associated intrinsic calibration.
+    # @return `best` with declared type Optional[MarkerPose]. Returns None on the no-value branch.
     def detect(
         self,
         bgr: np.ndarray,
@@ -129,6 +156,12 @@ class ArUcoDetector:
 
         return best
 
+    ## @brief Overlay detected marker corners and calibrated coordinate axes on the image.
+    # @param bgr Color image in BGR pixel order.
+    # @param K Camera intrinsic matrix, with focal lengths/principal point expressed in pixels.
+    # @param D Camera lens-distortion coefficients for the associated intrinsic calibration.
+    # @param axis_length Length of displayed marker coordinate axes in metres.
+    # @return Depending on the accepted/rejected branch: `vis`.
     def draw_detected(
         self,
         bgr: np.ndarray,

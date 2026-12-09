@@ -1,3 +1,5 @@
+## @file aruco.py
+# @brief Estimate a selected calibrated ArUco marker pose in the camera image.
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -6,6 +8,7 @@ import cv2
 import numpy as np
 
 
+## @brief Store an ArUco ID, original image corners and metric marker-to-camera transform.
 @dataclass(frozen=True)
 class MarkerObservation:
     marker_id: int
@@ -13,7 +16,13 @@ class MarkerObservation:
     corners: np.ndarray
 
 
+## @brief Estimate and display one selected calibrated marker observation.
 class ArucoPoseEstimator:
+    ## @brief Configure the selected marker ID, physical object corners and OpenCV detector.
+    # @param dictionary_name OpenCV ArUco dictionary constant name resolved from cv2.aruco.
+    # @param marker_id ID of the configured marker to detect.
+    # @param marker_size_m Marker size m in metres in the operation declared coordinate frame.
+    # @throws ValueError Raised with `f'Unknown ArUco dictionary: {dictionary_name}'`.
     def __init__(self, dictionary_name: str, marker_id: int, marker_size_m: float):
         dictionary_id = getattr(cv2.aruco, dictionary_name, None)
         if dictionary_id is None:
@@ -28,6 +37,12 @@ class ArucoPoseEstimator:
              [half, -half, 0.0], [-half, -half, 0.0]], dtype=np.float64
         )
 
+    ## @brief Estimate the selected marker pose from camera intrinsics and detected image corners.
+    # @param image Image array in the camera pixel grid.
+    # @param K Camera intrinsic matrix, with focal lengths/principal point expressed in pixels.
+    # @param D Camera lens-distortion coefficients for the associated intrinsic calibration.
+    # @return Result of `MarkerObservation(int(found_id), transform, points)` as MarkerObservation
+    #   | None. Returns None on the no-value branch.
     def detect(self, image: np.ndarray, K: np.ndarray, D: np.ndarray) -> MarkerObservation | None:
         corners, ids, _ = self.detector.detectMarkers(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY))
         if ids is None:
@@ -49,6 +64,12 @@ class ArucoPoseEstimator:
             return MarkerObservation(int(found_id), transform, points)
         return None
 
+    ## @brief Draw a supplied marker observation without changing the estimated pose.
+    # @param image Image array in the camera pixel grid.
+    # @param observation Optional detected marker corners and marker-to-camera pose to overlay.
+    # @param K Camera intrinsic matrix, with focal lengths/principal point expressed in pixels.
+    # @param D Camera lens-distortion coefficients for the associated intrinsic calibration.
+    # @return Depending on the accepted/rejected branch: `output`.
     @staticmethod
     def draw(image: np.ndarray, observation: MarkerObservation | None, K, D) -> np.ndarray:
         output = image.copy()
