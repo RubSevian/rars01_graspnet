@@ -4,7 +4,6 @@
 
 Traverse the validated baseline set of 50 Cartesian poses using POS/VEL.
 Save samples and the camera-to-End_link transform under config/calibration.
-Manual gravity-guided motion requires a separate RARS01 implementation.
 """
 
 import os
@@ -144,11 +143,7 @@ def main():
     parser = argparse.ArgumentParser(description="Eye-in-hand calibration data collection")
     parser.add_argument("--config", default="config/default.yaml")
     parser.add_argument("--robot-backend", choices=("rars01",), default=None)
-    parser.add_argument("--manual", action="store_true",
-                        help="unsupported: hand-guided gravity mode requires RARS01-specific implementation")
     args = parser.parse_args()
-    if args.manual:
-        parser.error("Manual gravity mode is not supported for RARS01; use automatic calibration")
 
     root = Path(__file__).resolve().parent.parent
     config_path = Path(args.config)
