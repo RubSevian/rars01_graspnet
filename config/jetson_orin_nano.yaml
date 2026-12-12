@@ -118,7 +118,7 @@ go2_mission:
     journal_path: runtime/rars_auto_home/enable-journal
   grasp_verification:
     # Режим соответствующего раздела: stub — без доказательства хвата, stop_and_observe — поиск с остановками.
-    mode: torque_width # Preliminary measured torque/width confirmation; physical full mode remains gated.
+    mode: torque_width # Предварительная оценка захвата по моменту и раскрытию губок.
     # Максимальная длительность команды закрытия губок, с; достижение упора завершает её раньше.
     close_duration_s: 9.0 # Предел попытки сохранён: ход при 0.25 рад/с + 2 с подтверждения с запасом.
     max_attempts: 2
@@ -253,10 +253,10 @@ go2_mission:
     timeout_s: 15
   execution:
     # Полный цикл без ручного подтверждения отхода, включая NOT_GRASPED.
-    # Отход → сохранённая поза сканирования → HOME; UNKNOWN/ошибки останавливают цикл.
-    # Не меняет физическую квалификацию и проверки коллизий/feedback.
-    # operator_trial не замедляет отход; используется проверенная скорость траектории.
-    # false возвращает ручное подтверждение для operator_trial:=true.
+    # Отход → сохранённая поза сканирования → HOME. При UNKNOWN переход к отходу блокируется.
+    # true имеет приоритет над operator_trial. Скорость задаёт план траектории.
+    # false и operator_trial:=true включают отдельное подтверждение оператором.
+    # Для full без обоих разрешений нужны флаг и запись проверки зазоров ниже.
     automatic_retreat: true
     short_journal_enabled: true # Только события и итоги расчётов; без периодической telemetry/JPEG.
     diagnostic_recording_enabled: false # Временно без JSONL поз/IK/ног; краткие live-статусы сохраняются.
@@ -304,8 +304,8 @@ go2_mission:
   collision:
     # APPROACH/RETREAT: существующие STL губок при max_grasp_width_m (0.100 м).
     # Это аппроксимация, НЕ гарантия collision-free при фактическом раскрытии.
-    # Swept volume отменён оператором. Физический автономный RETREAT запрещён
-    # до проверки реальных зазоров; software PASS не является такой проверкой.
+    # Эти поля описывают отдельную проверку физических зазоров на конкретной траектории.
+    # Автоматический отход и результат GRASPED сами по себе её не подтверждают.
     retreat_physical_clearance_validated: false
     retreat_physical_clearance_evidence: ''
     arm_joint_measurement_tolerance_rad: 0.025 # ±0.025 рад для измеренной геометрии; совпадает с допуском старта.
