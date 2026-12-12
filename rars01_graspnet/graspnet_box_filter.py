@@ -4,6 +4,14 @@
 import numpy as np
 
 
+def apply_opening_inplace(adjusted, decoded_widths, options):
+    """Set the opening on a validated private buffer and count at decoder precision."""
+    opening = float(options['opening_width_m'])
+    changed = int(np.count_nonzero(decoded_widths != opening))
+    adjusted[:, 1] = opening
+    return changed
+
+
 ## @brief Force the experimental opening, preserving raw network output separately.
 # @param grasps Decoded N-by-17 candidate rows adjusted to the configured native collision-box
 #   geometry.
@@ -15,8 +23,7 @@ def prepare_candidates(grasps, options):
     result = np.asarray(grasps).copy()
     if result.ndim != 2 or result.shape[1] != 17 or not np.isfinite(result).all():
         raise ValueError('Expected finite Nx17 grasps')
-    changed = int(np.count_nonzero(result[:, 1] != options['opening_width_m']))
-    result[:, 1] = options['opening_width_m']
+    changed = apply_opening_inplace(result, result[:, 1], options)
     return result, changed
 
 

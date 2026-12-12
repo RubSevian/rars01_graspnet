@@ -323,17 +323,17 @@ def infer_grasps(
     if diagnostics is not None:diagnostics["decoded_grasps"] = gg.grasp_group_array.copy()
     from rars01_graspnet.grasp_depth import apply_depth_floor
     adjusted, changed = apply_depth_floor(gg.grasp_group_array,minimum_grasp_depth_m,max_grasp_depth_m)
-    gg = GraspGroup(adjusted)
     if diagnostics is not None:diagnostics["depth_adjusted_grasps"] = adjusted.copy()
     width_changed = 0
     if cloud_collision and cloud_collision.get('model') == 'graspnet_boxes':
         from rars01_graspnet.cloud_gripper_collision import validate_options
-        from rars01_graspnet.graspnet_box_filter import prepare_candidates
+        from rars01_graspnet.graspnet_box_filter import apply_opening_inplace
         cloud_collision = validate_options(cloud_collision)
-        adjusted, width_changed = prepare_candidates(adjusted, cloud_collision)
-        gg = GraspGroup(adjusted)
+        # Depth adjustment already allocated and validated a private float64 array.
+        width_changed = apply_opening_inplace(adjusted, gg.grasp_group_array[:, 1], cloud_collision)
         if diagnostics is not None:
             diagnostics['width_adjusted_grasps'] = adjusted.copy()
+    gg = GraspGroup(adjusted)
     decoded_count = len(gg)
     collision_removed = 0
     if len(gg) > 0 and collision_thresh > 0:
