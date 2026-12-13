@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+## @file install_graspnet.sh
+# @brief Install the GraspNet dependency/source environment selected by this installer.
 set -euo pipefail
 
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"

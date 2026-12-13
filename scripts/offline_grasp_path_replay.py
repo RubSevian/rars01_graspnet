@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file offline_grasp_path_replay.py
+# @brief Replay recorded pregrasp targets with production IK; never imports robot IO.
 """Replay recorded pregrasp targets with production IK; never imports robot IO.
 
 This is a kinematic diagnostic, not execution approval. Historical joints, legs
@@ -20,6 +22,15 @@ from rars01_graspnet.real_grasp_ik import IkChecker, _plan_cartesian_segment
 from utils.transforms import pose6d_to_mat4, mat4_to_pose6d
 
 
+## @brief Replay recorded rejected grasp routes across deterministic joint seeds and diagnostic
+#   tolerances.
+# @param workspace Workspace root containing the recorded source/install layout.
+# @param journal Optional mission journal used to reconstruct explicit state/attempt timing
+#   evidence.
+# @param prior_report Optional earlier independent IK report supplying additional reference joint
+#   seeds.
+# @return Mapping containing `source`, `request_id`, `exact_recorded_seed_available`,
+#   `recorded_collision_scene_available`, `config_unchanged`, `config_sha256`, `note`, `rows`.
 def replay(workspace, journal, prior_report):
     config_path = workspace / 'repos/rars01_graspnet/config/jetson_orin_nano.yaml'
     before = hashlib.sha256(config_path.read_bytes()).hexdigest()
@@ -85,6 +96,10 @@ def replay(workspace, journal, prior_report):
                 note='No hardware. No claim of global infeasibility. No collision approval.', rows=rows)
 
 
+## @brief Diagnostic alternative only; does not replace production IK or collision checks.
+# @param workspace Workspace root containing the recorded source/install layout.
+# @param report Recorded offline IK replay report whose failed routes are independently diagnosed.
+# @return `results`.
 def independent_path_diagnostic(workspace, report):
     """Diagnostic alternative only; does not replace production IK or collision checks."""
     from scipy.optimize import least_squares
@@ -102,9 +117,20 @@ def independent_path_diagnostic(workspace, report):
      for stage,start,end in [('approach',row['pregrasp_pose'],row['grasp_pose']),('retreat',row['grasp_pose'],row['retreat_pose'])]:
       for i in range(1,21):
        T=pose6d_to_mat4(*_cartesian_waypoint_pose(start,end,i/20))
+       ## @brief Evaluate independent FK position and rotation-vector residuals for a diagnostic
+       #   joint vector.
+       # @param q Joint configuration used by the kinematic/command calculation, in the configured
+       #   joint order.
+       # @return `np.r_[pose.translation - T[:3, 3], Rotation.from_matrix(T[:3, :3].T @
+       #   pose.rotation).as_rotvec()]`.
        def err(q):
         full=pin.neutral(m);full[:6]=q;pin.forwardKinematics(m,d,full);pin.updateFramePlacements(m,d);pose=d.oMf[f]
         return np.r_[pose.translation-T[:3,3],Rotation.from_matrix(T[:3,:3].T@pose.rotation).as_rotvec()]
+       ## @brief Scale independent route-IK residuals by position and rotation diagnostic
+       #   tolerances.
+       # @param q Joint configuration used by the kinematic/command calculation, in the configured
+       #   joint order.
+       # @return `err(q) / np.r_[np.full(3, 0.004), np.full(3, tol)]`.
        def fun(q):return err(q)/np.r_[np.full(3,.004),np.full(3,tol)]
        fit=least_squares(fun,np.clip(q,lo+1e-12,hi-1e-12),bounds=(lo,hi),max_nfev=500,ftol=1e-12,xtol=1e-12,gtol=1e-12)
        e=err(fit.x);pe=np.linalg.norm(e[:3]);oe=np.linalg.norm(e[3:]);step=np.max(np.abs(fit.x-q));ok=bool(pe<=.004 and oe<=tol and step<=np.deg2rad(15))

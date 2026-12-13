@@ -55,6 +55,10 @@ go2_mission:
   object_class: "drone" # Точное имя класса из дообученного checkpoint.
   object_class_aliases: [] # В новой модели один класс; прежние пять текстовых вариантов не добавляются.
   compute:
+    collision_ipc_poll_s: 0.02
+    collision_stop_timeout_s: 1.0
+    collision_io_join_timeout_s: 0.2
+    grasp_worker_voxel_size_m: 0.01 # Воксель при отправке данных в GraspNet worker
     rrt_connect:
       enabled: true # Резерв к предзахвату и возврату после отказа всех прямых полных планов текущей генерации. false — прежний алгоритм.
       timeout_s: null # Отдельный таймер RRT отключён; отмена, штатные дедлайны и свежесть сцены сохраняются.
@@ -65,7 +69,7 @@ go2_mission:
     grasp_generation_count: 3 # Максимум на один принятый RGB-D; повтор только при отсутствии выполнимого захвата.
     grasp_generation_budget_s: null # Общий таймер отключён; максимум 3 генерации, worker timeout, свежесть и отмена сохраняются.
     # Число вычислительных потоков perception/BLAS/OpenCV; наследуется GraspNet worker.
-    inference_nice: 5 # Linux nice только вычислительного потока/его GraspNet child; ROS callbacks и FIFO20 не меняются. 0 — прежний приоритет.
+    inference_nice: 5 # Приоритет вычислительного потока и дочерних worker как в рабочем outdoor-профиле; больше ресурса остаётся ROS callbacks.
     collision_process: true # Тот же плотный Collision.check в отдельном CPU-процессе; свежесть/отмена/дедлайны остаются у planning.
     cpu_threads: 1 # perception/BLAS/OpenCV; inherited by spawned GraspNet worker
     grasp_debug_enabled: true # Один сменный снимок GraspNet до/после фильтров для grasp_viewer.
@@ -73,6 +77,8 @@ go2_mission:
   startup:
     camera_probe_frames: 3 # Разные свежие RGB/depth кадры до разрешения запуска NAV/контроллеров.
     camera_probe_timeout_s: 15.0 # Ожидание корректных кадров при старте и повторном открытии.
+    camera_ipc_poll_s: 0.02
+    camera_frame_wait_timeout_s: 1.0 # Ожидание нового кадра CameraPump
     camera_stop_timeout_s: 2.0 # Ожидание завершения чтения перед закрытием потока камеры.
     model_timeout_s: 120.0 # Ограничение загрузки/прогрева GraspNet worker.
     shutdown_timeout_s: 5.0 # Ожидание завершения фоновой обработки/освобождения моделей при выходе.
@@ -112,7 +118,7 @@ go2_mission:
     journal_path: runtime/rars_auto_home/enable-journal
   grasp_verification:
     # Режим соответствующего раздела: stub — без доказательства хвата, stop_and_observe — поиск с остановками.
-    mode: torque_width # Preliminary measured torque/width confirmation; physical full mode remains gated.
+    mode: torque_width # Предварительная оценка захвата по моменту и раскрытию губок.
     # Максимальная длительность команды закрытия губок, с; достижение упора завершает её раньше.
     close_duration_s: 9.0 # Предел попытки сохранён: ход при 0.25 рад/с + 2 с подтверждения с запасом.
     max_attempts: 2
@@ -247,10 +253,10 @@ go2_mission:
     timeout_s: 15
   execution:
     # Полный цикл без ручного подтверждения отхода, включая NOT_GRASPED.
-    # Отход → сохранённая поза сканирования → HOME; UNKNOWN/ошибки останавливают цикл.
-    # Не меняет физическую квалификацию и проверки коллизий/feedback.
-    # operator_trial не замедляет отход; используется проверенная скорость траектории.
-    # false возвращает ручное подтверждение для operator_trial:=true.
+    # Отход → сохранённая поза сканирования → HOME. При UNKNOWN переход к отходу блокируется.
+    # true имеет приоритет над operator_trial. Скорость задаёт план траектории.
+    # false и operator_trial:=true включают отдельное подтверждение оператором.
+    # Для full без обоих разрешений нужны флаг и запись проверки зазоров ниже.
     automatic_retreat: true
     short_journal_enabled: true # Только события и итоги расчётов; без периодической telemetry/JPEG.
     diagnostic_recording_enabled: false # Временно без JSONL поз/IK/ног; краткие live-статусы сохраняются.
@@ -275,7 +281,7 @@ go2_mission:
     arm_r3_status_ttl_s: 0.5 # Свежесть R3 для разрешения движения руки; не watchdog RL.
     nav_readiness_ttl_s: 0.5 # Только NAV readiness для руки; R3/feedback/watchdog без изменений.
     mission_health_ttl_s: 0.5 # Jetson Mission lease only; not STM32 watchdog
-    detection_result_ttl_s: 0.35 # Только возраст готового ответа detect; не TTL статусов/кадра. Один повтор при просрочке.
+    detection_result_ttl_s: 0.50 # Согласовано 06.12.2026: готовый ответ detect до 500 мс; без дополнительного ожидания. Один повтор при просрочке.
     r3_status_ttl_s: 0.50 # Согласовано 2026-10-23: только locomotion_status в Mission; не RL watchdog/LowState.
     nav_status_ttl_s: 0.60 # Только status процесса NAV; не odometry/TF или command lease.
     perception_status_ttl_s: 1.50 # Только status процесса; не camera/scene TTL.
@@ -298,8 +304,8 @@ go2_mission:
   collision:
     # APPROACH/RETREAT: существующие STL губок при max_grasp_width_m (0.100 м).
     # Это аппроксимация, НЕ гарантия collision-free при фактическом раскрытии.
-    # Swept volume отменён оператором. Физический автономный RETREAT запрещён
-    # до проверки реальных зазоров; software PASS не является такой проверкой.
+    # Эти поля описывают отдельную проверку физических зазоров на конкретной траектории.
+    # Автоматический отход и результат GRASPED сами по себе её не подтверждают.
     retreat_physical_clearance_validated: false
     retreat_physical_clearance_evidence: ''
     arm_joint_measurement_tolerance_rad: 0.025 # ±0.025 рад для измеренной геометрии; совпадает с допуском старта.

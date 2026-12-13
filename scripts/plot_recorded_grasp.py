@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file plot_recorded_grasp.py
+# @brief Matplotlib reconstruction of a recorded offline IK path; no robot IO.
 """Matplotlib reconstruction of a recorded offline IK path; no robot IO."""
 import argparse
 import json
@@ -16,6 +18,12 @@ from utils.transforms import pose6d_to_mat4, transform_graspnet_grasp_to_end_lin
 from rars01_graspnet.config import load_config
 
 
+## @brief Render the recorded qualified grasp path using matching snapshot/request geometry and URDF
+#   FK.
+# @param root Project/model root used to resolve resources and worker imports.
+# @param output Destination stream/path used for the recorded diagnostic results.
+# @details Invokes `output.with_suffix('.json').write_text` on the owned/configured resources.
+# @throws ValueError Raised with `'Snapshot/request mismatch'`.
 def main(root, output):
     report=json.loads((root/'runtime/grasp_debug/offline_path_bounded_fallback.json').read_text())
     row=next(r for r in report['rows'] if r['retreat_ok'] and r['candidate']=='rank=1 flip=1')
@@ -37,6 +45,10 @@ def main(root, output):
     object_point=(camera_to_base @ np.r_[candidate[13:16],1])[:3]
     model=pin.buildModelFromUrdf(str(root/'repos/rars01_description/urdf/rars01_control.urdf'))
     frame=model.getFrameId('End_link'); data=model.createData()
+    ## @brief Evaluate recorded arm joints into chain points and the end-frame homogeneous pose.
+    # @param q Joint configuration used by the kinematic/command calculation, in the configured
+    #   joint order.
+    # @return Tuple containing `pts`, `data.oMf[frame].homogeneous.copy()`.
     def fk(q):
         full=pin.neutral(model);full[:6]=q
         pin.forwardKinematics(model,data,full);pin.updateFramePlacements(model,data)
@@ -47,6 +59,10 @@ def main(root, output):
     fig=plt.figure(figsize=(17,9),layout='constrained')
     gs=fig.add_gridspec(2,2,width_ratios=[1.25,1]);ax=fig.add_subplot(gs[:,0],projection='3d');zoom=fig.add_subplot(gs[0,1],projection='3d');side=fig.add_subplot(gs[1,1])
     blue='#377ac2';green='#128474';orange='#d87714'
+    ## @brief Draw a symbolic jaw outline at the configured End-link jaw-center offset.
+    # @param axis Matplotlib three-dimensional axis receiving the symbolic jaw outline.
+    # @param T Base-frame End-link homogeneous pose used to place the symbolic jaw geometry.
+    # @param color Plot/geometry color used only for rendering.
     def draw_gripper(axis,T,color):
         # Symbol only: use configured jaw-center offset; not a collision mesh.
         center=np.array(gripper['jaw_center_End_link_m'],dtype=float)

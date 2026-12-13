@@ -1,3 +1,5 @@
+## @file test_limit_contract.py
+# @brief Offline contract tests; no RarsArm instance or serial transport.
 """Offline contract tests; no RarsArm instance or serial transport."""
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -7,17 +9,24 @@ import numpy as np
 from rars01_graspnet.limit_contract import arm_limit_contract, command_positions_within_limits
 
 
+## @brief Provide the synthetic `__init__`, `motor` interface for limit contract regressions.
 class FakeSdkConfig:
+    ## @brief Initialize Fake Sdk Config with stored `motors`.
     def __init__(self):
         self.motors = [SimpleNamespace(direction=1.0, joint_position_min=lo,
                                        joint_position_max=hi)
                        for lo, hi in ((-2.8, 2.8), (0, 3.5), (0, 3.14),
                                       (-2, 1.4), (-1.57, 1.57), (-3.14, 3.14))]
 
+    ## @brief Return the indexed synthetic SDK motor configuration.
+    # @param index Zero-based index into the configured sequence/model slots.
+    # @return `self.motors[index]`.
     def motor(self, index):
         return self.motors[index]
 
 
+## @brief Verify sdk urdf intersection and original command epsilon.
+# @throws AssertionError Raised with `'A command beyond epsilon must be rejected'`.
 def test_sdk_urdf_intersection_and_original_command_epsilon():
     model = SimpleNamespace(nq=6,
         lowerPositionLimit=np.array([-2.8, 0, 0, -2, -1.57, -2.0]),

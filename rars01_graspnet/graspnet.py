@@ -1,3 +1,5 @@
+## @file graspnet.py
+# @brief GraspNet-baseline adapter. No camera, robot or ROS imports live here.
 """GraspNet-baseline adapter. No camera, robot or ROS imports live here."""
 from __future__ import annotations
 
@@ -12,6 +14,8 @@ import numpy as np
 from .contracts import Detection2D, GraspCandidate, Pose, RgbdFrame
 
 
+## @brief Collect admitted grasps, observed metric cloud/color arrays and inference rejection
+#   counts.
 @dataclass(frozen=True)
 class GraspResult:
     candidates: tuple[GraspCandidate, ...]
@@ -22,6 +26,11 @@ class GraspResult:
     target: Detection2D | None
 
 
+## @brief Resolve configured GraspNet imports without changing model contents.
+# @param root Project/model root used to resolve resources and worker imports.
+# @return `root` with declared type Path.
+# @throws FileNotFoundError Raised with `'Incomplete graspnet-baseline checkout; missing: ' + ',
+#   '.join(missing)`.
 def prepare_graspnet_imports(root: str | Path) -> Path:
     root = Path(root).expanduser().resolve()
     required = (root / "models", root / "utils", root / "pointnet2", root / "graspnetAPI")
@@ -35,9 +44,37 @@ def prepare_graspnet_imports(root: str | Path) -> Path:
     return root
 
 
+## @brief Own configured observed-cloud inference and target association for grasp candidates.
 class GraspNetEstimator:
     """CUDA GraspNet inference with collision and YOLO target filtering."""
 
+    ## @brief Load configured CUDA GraspNet inference and retain physical/depth/target filtering
+    #   bounds.
+    # @param root Project/model root used to resolve resources and worker imports.
+    # @param checkpoint GraspNet checkpoint path or checkpoint name resolved against the
+    #   model/project roots.
+    # @param num_view Number of GraspNet approach-direction views used to construct the trained
+    #   network.
+    # @param num_point Number of observed points sampled into each GraspNet inference input.
+    # @param collision_thresh Model-free occupied-volume collision threshold; nonpositive values
+    #   disable that filter.
+    # @param voxel_size_m Voxel size m in metres in the operation declared coordinate frame.
+    # @param min_depth_m Min depth m in metres in the operation declared coordinate frame.
+    # @param max_depth_m Max depth m in metres in the operation declared coordinate frame.
+    # @param top_k Maximum number of ranked grasps retained or displayed by this component.
+    # @param target_margin_px Target margin px in image pixels.
+    # @param target_expand_ratio Bounding-box size multiplier for associating grasp centers with
+    #   the selected target.
+    # @param max_grasp_width_m Max grasp width m in metres in the operation declared coordinate
+    #   frame.
+    # @param max_grasp_depth_m Max grasp depth m in metres in the operation declared coordinate
+    #   frame.
+    # @throws FileNotFoundError Raised with `f'GraspNet checkpoint not found:
+    #   {self.checkpoint}\nDownload official checkpoint-rs.tar and place it at this path.'`.
+    # @throws RuntimeError Raised with `'GraspNet runtime is incomplete. Run: bash
+    #   scripts/install_graspnet.sh'`.
+    # @throws RuntimeError Raised with `'GraspNet pointnet2 operators require an available CUDA
+    #   GPU'`.
     def __init__(self, root: str | Path, checkpoint: str | Path, *, num_view: int = 300,
                  num_point: int = 20000, collision_thresh: float = 0.01,
                  voxel_size_m: float = 0.01, min_depth_m: float = 0.08,
@@ -91,6 +128,14 @@ class GraspNetEstimator:
         self.net.eval()
         print(f"GraspNet: {self.checkpoint.name}, epoch={checkpoint_data.get('epoch', '?')}, device={self.device}")
 
+    ## @brief Generate target-associated grasps using only the supplied measured RGB-D capture.
+    # @param frame Original RGB-D capture with its image arrays, calibration and acquisition
+    #   header.
+    # @param detections Image detections used to select and associate the requested target before
+    #   grasp filtering.
+    # @param target_class Requested target class, or None to use the available target-selection
+    #   policy.
+    # @return Depending on the accepted/rejected branch: `GraspResult(...)`.
     def infer(self, frame: RgbdFrame, detections: list[Detection2D],
               target_class: str | None = None) -> GraspResult:
         target = select_target(detections, target_class)
@@ -143,6 +188,20 @@ class GraspNetEstimator:
         return GraspResult(candidates, points, colors, decoded_count, collision_removed, target)
 
 
+## @brief Build the GraspNet estimator from model paths, sampling and configured physical grasp
+#   bounds.
+# @param config Project model/checkpoint, point-sampling and physical grasp-limit configuration.
+# @param resolve_path Callable resolving configured resource paths against the owning project root.
+# @return Result of `GraspNetEstimator(resolve_path(config, gc['root']), resolve_path(config,
+#   gc['checkpoint']), num_view=int(gc.get('num_view', 300)), num_point=int(gc.get('num_point',
+#   20000)), collision_thresh=float(gc.get('collision_thresh', 0.01)),
+#   voxel_size_m=float(gc.get('voxel_size_m', 0.01)), min_depth_m=float(gc.get('min_depth_m', 0.08)),
+#   max_depth_m=float(gc.get('max_depth_m', 1.0)), top_k=int(gc.get('top_k', 30)),
+#   target_margin_px=int(gc.get('target_margin_px', 12)),
+#   target_expand_ratio=float(gc.get('target_expand_ratio', 1.1)),
+#   max_grasp_width_m=gc.get('max_grasp_width_m', hardware.get('max_grasp_width_m')),
+#   max_grasp_depth_m=gc.get('max_grasp_depth_m', hardware.get('max_grasp_depth_m')))` as
+#   GraspNetEstimator.
 def estimator_from_config(config: dict[str, Any], resolve_path) -> GraspNetEstimator:
     gc = config["graspnet"]
     hardware = config.get("robot", {}).get("rars01", {})
@@ -160,6 +219,12 @@ def estimator_from_config(config: dict[str, Any], resolve_path) -> GraspNetEstim
     )
 
 
+## @brief Choose the highest-confidence detection matching the requested class, with substring
+#   fallback.
+# @param detections Stamped image detections considered for exact or substring class matching.
+# @param target_class Requested target class, or None to use the available target-selection policy.
+# @return `max(candidates, key=lambda item: item.confidence) if candidates else None` with declared
+#   type Detection2D | None. Returns None on the no-value branch.
 def select_target(detections: list[Detection2D], target_class: str | None) -> Detection2D | None:
     if not detections:
         return None
@@ -172,6 +237,13 @@ def select_target(detections: list[Detection2D], target_class: str | None) -> De
     return max(candidates, key=lambda item: item.confidence) if candidates else None
 
 
+## @brief Back-project valid depth pixels in metres and sample their aligned RGB point cloud.
+# @param frame Original RGB-D capture with its image arrays, calibration and acquisition header.
+# @param num_point Number of observed points sampled into each GraspNet inference input.
+# @param min_depth_m Min depth m in metres in the operation declared coordinate frame.
+# @param max_depth_m Max depth m in metres in the operation declared coordinate frame.
+# @return Tuple containing `points`, `colors`, `points[indices]`, `colors[indices]`.
+# @throws RuntimeError Raised with `'No valid depth pixels in configured GraspNet range'`.
 def _frame_cloud(frame: RgbdFrame, num_point: int, min_depth_m: float,
                  max_depth_m: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     depth_m = frame.depth_mm.astype(np.float32) / 1000.0
@@ -190,6 +262,16 @@ def _frame_cloud(frame: RgbdFrame, num_point: int, min_depth_m: float,
     return points, colors, points[indices], colors[indices]
 
 
+## @brief Keep grasp centers projected inside the expanded target mask or bounding box.
+# @param grasps GraspGroup candidates whose positive-depth translations are projected into the
+#   target image.
+# @param target Target value/pose in the frame and model order declared by this operation.
+# @param frame Original RGB-D capture with its image arrays, calibration and acquisition header.
+# @param margin_px Margin px in image pixels.
+# @param expand_ratio Bounding-box size multiplier, clamped to at least one before adding pixel
+#   margin.
+# @return Depending on the accepted/rejected branch: `grasps[keep]`, `grasps[inside & (u >= x1) &
+#   (u <= x2) & (v >= y1) & (v <= y2)]`.
 def _filter_target(grasps, target: Detection2D, frame: RgbdFrame,
                    margin_px: int, expand_ratio: float):
     xyz = np.asarray(grasps.translations, dtype=np.float64)

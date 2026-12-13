@@ -1,3 +1,5 @@
+## @file graspnet_camera_demo.py
+# @brief Live camera GraspNet preview.
 """
 Live camera GraspNet preview.
 
@@ -29,6 +31,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 GRASPNET_ROOT = PROJECT_ROOT / "sdk" / "graspnet-baseline"
 
 
+## @brief Prioritize the project and GraspNet package directories for the camera inference
+#   demonstration.
+# @details Invokes `sys.path.remove` on the owned/configured resources.
 def _prepare_imports() -> None:
     project_root = str(PROJECT_ROOT)
     if project_root in sys.path:
@@ -54,6 +59,8 @@ import utils.graspnet_utils as graspnet_utils  # noqa: E402
 from utils.yolo_utils import detect_objects, load_yolo  # noqa: E402
 
 
+## @brief Parse and validate this tool command-line options.
+# @return Result of `parser.parse_args()` as argparse.Namespace.
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Minimal live full-scene GraspNet camera demo")
     parser.add_argument("--config", default=str(PROJECT_ROOT / "config" / "default.yaml"))
@@ -70,6 +77,8 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+## @brief Show interactive camera GraspNet inference with optional YOLO target association and
+#   Open3D geometry.
 def main() -> None:
     args = parse_args()
     cfg = configure_camera(load_config(args.config), args)

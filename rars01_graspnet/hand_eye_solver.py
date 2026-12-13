@@ -1,3 +1,5 @@
+## @file hand_eye_solver.py
+# @brief Small NumPy fallback for eye-in-hand calibration.
 """Small NumPy fallback for eye-in-hand calibration.
 
 Some Jetson OpenCV builds expose the hand-eye enum values but omit
@@ -9,6 +11,9 @@ from __future__ import annotations
 import numpy as np
 
 
+## @brief Invert a rigid homogeneous transform using the transposed rotation.
+# @param transform Homogeneous rigid transform to invert; translation is in metres.
+# @return `result` with declared type np.ndarray.
 def _inverse_transform(transform: np.ndarray) -> np.ndarray:
     rotation = transform[:3, :3]
     translation = transform[:3, 3]
@@ -18,6 +23,9 @@ def _inverse_transform(transform: np.ndarray) -> np.ndarray:
     return result
 
 
+## @brief Return the axis-angle vector for a proper 3x3 rotation matrix.
+# @param rotation Proper rotation matrix converted into its principal rotation vector in radians.
+# @return Depending on the accepted/rejected branch: `np.zeros(...)`, `axis * angle`.
 def _rotation_vector(rotation: np.ndarray) -> np.ndarray:
     """Return the axis-angle vector for a proper 3x3 rotation matrix."""
     cosine = float(np.clip((np.trace(rotation) - 1.0) / 2.0, -1.0, 1.0))
@@ -48,6 +56,17 @@ def _rotation_vector(rotation: np.ndarray) -> np.ndarray:
     return axis * angle
 
 
+## @brief Solve for ``T_camera_gripper`` from paired eye-in-hand samples.
+# @param T_gripper_base Homogeneous transform mapping gripper coordinates into base coordinates;
+#   translation is in metres.
+# @param T_target_camera Homogeneous transform mapping target coordinates into camera coordinates;
+#   translation is in metres.
+# @return `result` with declared type np.ndarray.
+# @throws ValueError Raised with `'Hand-eye calibration needs at least five paired samples'`.
+# @throws ValueError Raised with `'Hand-eye transforms must be 4x4 matrices'`.
+# @throws ValueError Raised with `'Hand-eye poses have insufficient rotational motion'`.
+# @throws ValueError Raised with `'Hand-eye poses do not span three independent rotations'`.
+# @throws ValueError Raised with `'Hand-eye poses have insufficient translational motion'`.
 def solve_eye_in_hand(
     T_gripper_base: list[np.ndarray] | tuple[np.ndarray, ...],
     T_target_camera: list[np.ndarray] | tuple[np.ndarray, ...],

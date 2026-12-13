@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file check_robot.py
+# @brief RARS01 connection test and explicitly armed feedback/FK diagnostic.
 """RARS01 connection test and explicitly armed feedback/FK diagnostic."""
 from __future__ import annotations
 
@@ -12,6 +14,8 @@ from rars01_graspnet.kinematics import RarsKinematics
 from rars01_graspnet.robot import robot_from_config
 
 
+## @brief Inspect robot connection or explicitly enabled motor feedback against URDF bounds and FK.
+# @details Invokes `robot.enable` on the owned/configured resources.
 def main() -> None:
     parser = argparse.ArgumentParser(description="RARS01 connection or enabled-feedback monitor")
     parser.add_argument("--config")

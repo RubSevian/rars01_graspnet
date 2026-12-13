@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file check_graspnet.py
+# @brief Validate GraspNet sources, checkpoint and compiled CUDA operators.
 """Validate GraspNet sources, checkpoint and compiled CUDA operators."""
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 GRASPNET_ROOT = Path(os.environ.get("GRASPNET_ROOT", str(PROJECT_ROOT / "sdk" / "graspnet-baseline"))).expanduser().absolute()
 
 
+## @brief Resolve configured GraspNet imports without changing model contents.
 def prepare_graspnet_imports() -> None:
     for subdir in ("models", "dataset", "utils", "pointnet2", "knn", "graspnetAPI"):
         path = str(GRASPNET_ROOT / subdir)
@@ -27,6 +30,14 @@ def prepare_graspnet_imports() -> None:
         sys.path.insert(0, root)
 
 
+## @brief Verify GraspNet native imports/checkpoint and optionally execute a synthetic CUDA model
+#   smoke check.
+# @throws FileNotFoundError Raised with `f'Checkpoint is missing: {checkpoint}'`.
+# @throws RuntimeError Raised with `'CUDA smoke requires an available GPU'`.
+# @throws FileNotFoundError Raised with `'CUDA model smoke requires the checkpoint'`.
+# @throws RuntimeError Raised with `'Invalid pointnet2 result'`.
+# @throws RuntimeError Raised with `f'KNN self-query mismatch: {nearest}'`.
+# @throws RuntimeError Raised with `'Invalid model decode'`.
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--config")

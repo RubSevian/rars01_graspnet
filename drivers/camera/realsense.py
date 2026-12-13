@@ -1,3 +1,5 @@
+## @file realsense.py
+# @brief Intel RealSense camera driver.
 """Intel RealSense camera driver.
 
 RealsenseCamera:
@@ -14,9 +16,17 @@ from typing import Optional, Tuple
 from .base import CameraDriver, CameraFrameError
 
 
+## @brief Own an explicit RealSense RGB-D acquisition pipeline and calibration.
 class RealsenseCamera(CameraDriver):
     """Intel RealSense RGB-D camera driver."""
 
+    ## @brief Retain requested stream dimensions/rate, calibration directory and unopened pipeline
+    #   state.
+    # @param width Image width in pixels.
+    # @param height Image height in pixels.
+    # @param fps Requested camera acquisition frequency in frames per second.
+    # @param calib_dir Optional directory containing the camera's saved intrinsic/distortion
+    #   calibration.
     def __init__(
         self,
         width: int = 1280,
@@ -39,6 +49,13 @@ class RealsenseCamera(CameraDriver):
 
     # Lifecycle
 
+    ## @brief Open matching RealSense color/depth streams and retain device intrinsics.
+    # @details Updates stored `_pipeline`, `_align`, `_K`, `_depth_scale_mm`, `_D`.
+    # @details Invokes `pipeline.start` on the owned/configured resources.
+    # @throws RuntimeError Raised with `f'pyrealsense2 is not installed: {e}'`.
+    # @throws RuntimeError Raised with `'RealSense camera not found or no RGB-D profile is
+    #   available:\n  ' + '\n  '.join(errors) + '\n  Check USB connection or other camera clients.'`.
+    # @throws RuntimeError Raised with `f'Invalid RealSense intrinsics: {intr!r}'`.
     def open(self) -> None:
         try:
             import pyrealsense2 as rs
@@ -91,6 +108,8 @@ class RealsenseCamera(CameraDriver):
         print(f"[RealsenseCamera] Ready ({intr.width}x{intr.height}, "
               f"depth_scale={ds:.6f} m/unit)")
 
+    ## @brief Stop the owned RealSense pipeline and release its stream resources.
+    # @details Updates stored `_pipeline`.
     def close(self) -> None:
         if self._pipeline is not None:
             try:
@@ -101,6 +120,9 @@ class RealsenseCamera(CameraDriver):
 
     # Frames
 
+    ## @brief Acquire an aligned color/depth pair with the current device calibration.
+    # @return Depending on the accepted/rejected branch: `tuple(None, None)`, `tuple(color_bgr,
+    #   depth_mm)`.
     def get_frame(self) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
         if self._pipeline is None:
             return None, None
@@ -126,12 +148,18 @@ class RealsenseCamera(CameraDriver):
 
     # Intrinsics
 
+    ## @brief Read the camera intrinsic matrix in pixel units.
+    # @return The stored `_K` value.
+    # @throws RuntimeError Raised with `'Camera is not open'`.
     @property
     def K(self) -> np.ndarray:
         if self._K is None:
             raise RuntimeError("Camera is not open")
         return self._K
 
+    ## @brief Read the camera lens-distortion coefficient array.
+    # @return The stored `_D` value.
+    # @throws RuntimeError Raised with `'Camera is not open'`.
     @property
     def D(self) -> np.ndarray:
         if self._D is None:
@@ -140,6 +168,9 @@ class RealsenseCamera(CameraDriver):
 
     # Internals
 
+    ## @brief Load calibrated distortion coefficients, falling back to zero for missing or
+    #   implausible calibration.
+    # @return Depending on the accepted/rejected branch: `np.zeros(...)`, `D.reshape(...)`.
     def _load_distortion(self) -> np.ndarray:
         if self._calib_dir is not None:
             npz_path = self._calib_dir / "intrinsics.npz"
@@ -155,6 +186,8 @@ class RealsenseCamera(CameraDriver):
                     pass
         return np.zeros((1, 5), dtype=np.float64)
 
+    ## @brief Enumerate stream profiles that satisfy the requested image dimensions/rate.
+    # @return `unique` with declared type list[tuple[int, int, int]].
     def _profile_candidates(self) -> list[tuple[int, int, int]]:
         requested = (int(self._w), int(self._h), int(self._fps))
         candidates = [

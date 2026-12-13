@@ -1,8 +1,12 @@
+## @file test_hand_eye_samples.py
+# @brief Exercise offline regressions for hand eye samples.
 import numpy as np
 
 from rars01_graspnet.hand_eye import append_sample, load_samples
 
 
+## @brief Verify samples append and load.
+# @param tmp_path Operand used in `tmp_path / 'samples.npz'`.
 def test_samples_append_and_load(tmp_path):
     path = tmp_path / "samples.npz"
     T1 = np.eye(4)

@@ -1,3 +1,5 @@
+## @file config.py
+# @brief Load validated platform configuration and resolve project-relative paths.
 from __future__ import annotations
 
 from pathlib import Path
@@ -9,6 +11,11 @@ import yaml
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
+## @brief Recursively merge nested configuration overrides without mutating the base mapping.
+# @param base Base configuration mapping copied before nested overrides are merged.
+# @param override Nested configuration mapping whose values override the corresponding base keys.
+# @return New nested configuration mapping combining base values with recursively applied
+#   overrides.
 def _merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     """Recursively merge a small platform override without mutating its base."""
     result = dict(base)
@@ -20,6 +27,14 @@ def _merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+## @brief Recursively merge YAML inheritance while rejecting cycles and non-mapping configuration
+#   roots.
+# @param config_path YAML file path; relative inheritance references resolve beside this file.
+# @param seen Resolved ancestor YAML paths used to reject circular configuration inheritance.
+# @return Configuration mapping from the resolved YAML file after recursive parent inheritance;
+#   malformed roots/cycles raise ValueError.
+# @throws ValueError Raised with `f'Circular config inheritance: {chain}'`.
+# @throws ValueError Raised with `f'Config root must be a mapping: {config_path}'`.
 def _load_yaml(config_path: Path, seen: set[Path]) -> dict[str, Any]:
     config_path = config_path.expanduser().resolve()
     if config_path in seen:
@@ -38,6 +53,13 @@ def _load_yaml(config_path: Path, seen: set[Path]) -> dict[str, Any]:
     return _merge(_load_yaml(parent_path, seen | {config_path}), config)
 
 
+## @brief Load inherited configuration and validate ROI and gripper/cloud-collision consistency.
+# @param path Input/output filesystem path used by the operation.
+# @return Inherited and validated project configuration, including its resolved _config_dir and
+#   normalized optional ROI/collision settings.
+# @throws ValueError Raised with `'Cloud box opening exceeds robot maximum width'`.
+# @throws ValueError Raised with `'Cloud sweep shorter than pregrasp offset'`.
+# @throws ValueError Raised with `'Cloud approach opening differs from robot maximum width'`.
 def load_config(path: str | Path | None = None) -> dict[str, Any]:
     config_path = Path(path) if path else PROJECT_ROOT / "config" / "default.yaml"
     config_path = config_path.expanduser().resolve()
@@ -64,6 +86,11 @@ def load_config(path: str | Path | None = None) -> dict[str, Any]:
     return config
 
 
+## @brief Expand an absolute path or resolve a relative path against the project root.
+# @param config Unused compatibility argument accepted to match the existing callback, adapter or
+#   regression-fixture signature.
+# @param value Absolute or project-relative resource path string to expand and resolve.
+# @return Expanded absolute Path, or a resolved project-root-relative Path for a relative input.
 def resolve_path(config: dict[str, Any], value: str) -> Path:
     path = Path(value).expanduser()
     if path.is_absolute():
@@ -72,6 +99,11 @@ def resolve_path(config: dict[str, Any], value: str) -> Path:
     return (PROJECT_ROOT / path).resolve()
 
 
+## @brief Return URDF, base frame and TCP frame for both supported config layouts.
+# @param config Current or legacy robot configuration containing URDF, base and tool-frame
+#   settings.
+# @return Tuple of URDF Path, base-frame name and TCP-frame name for the current or legacy robot
+#   schema.
 def robot_kinematics_config(config: dict[str, Any]) -> tuple[Path, str, str]:
     """Return URDF, base frame and TCP frame for both supported config layouts."""
     robot = config["robot"]

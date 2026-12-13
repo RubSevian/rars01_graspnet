@@ -1,3 +1,5 @@
+## @file kinematics.py
+# @brief Evaluate the configured URDF joint chain and its mechanical bounds.
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -7,6 +9,7 @@ import xml.etree.ElementTree as ET
 import numpy as np
 
 
+## @brief Represent one URDF chain joint with origin, axis, parent/child and position bounds.
 @dataclass(frozen=True)
 class _Joint:
     name: str
@@ -19,6 +22,12 @@ class _Joint:
     upper: float
 
 
+## @brief Parse exactly three URDF numeric values or return the declared default vector.
+# @param text Space-separated URDF numeric vector or None to use the declared default.
+# @param default Fallback XYZ/RPY three-vector used when the optional URDF attribute is absent.
+# @return Float64 array of shape (3,) parsed from text, or the supplied three-value default.
+#   Invalid parsed shape raises ValueError.
+# @throws ValueError Raised with `f'Expected three values, got {text!r}'`.
 def _values(text: str | None, default: tuple[float, float, float]) -> np.ndarray:
     if not text:
         return np.asarray(default, dtype=np.float64)
@@ -28,6 +37,10 @@ def _values(text: str | None, default: tuple[float, float, float]) -> np.ndarray
     return result
 
 
+## @brief Compose the URDF roll/pitch/yaw rotation as Rz times Ry times Rx.
+# @param rpy Roll, pitch and yaw angles in radians using the URDF XYZ convention.
+# @return Three-by-three rotation matrix Rz(yaw) @ Ry(pitch) @ Rx(roll), with input angles in
+#   radians.
 def _rpy_matrix(rpy: np.ndarray) -> np.ndarray:
     roll, pitch, yaw = rpy
     cr, sr = np.cos(roll), np.sin(roll)
@@ -39,6 +52,10 @@ def _rpy_matrix(rpy: np.ndarray) -> np.ndarray:
     return rz @ ry @ rx
 
 
+## @brief Build a URDF joint-origin transform, using identity for an absent origin.
+# @param element Optional URDF origin XML element; an absent element gives the identity transform.
+# @return Four-by-four homogeneous URDF origin transform with XYZ translation in metres; identity
+#   if the origin element is absent.
 def _origin_transform(element: ET.Element | None) -> np.ndarray:
     transform = np.eye(4, dtype=np.float64)
     if element is not None:
@@ -47,6 +64,12 @@ def _origin_transform(element: ET.Element | None) -> np.ndarray:
     return transform
 
 
+## @brief Construct a revolute-joint homogeneous rotation around a nonzero normalized axis.
+# @param axis Nonzero joint-axis vector normalized before applying the revolute angle.
+# @param angle Requested revolute-joint rotation angle in radians.
+# @return Four-by-four homogeneous rotation about the normalized joint axis by the supplied radian
+#   angle, with zero translation.
+# @throws ValueError Raised with `'Revolute joint has a zero axis'`.
 def _axis_rotation(axis: np.ndarray, angle: float) -> np.ndarray:
     norm = float(np.linalg.norm(axis))
     if norm < 1e-12:
@@ -63,9 +86,17 @@ def _axis_rotation(axis: np.ndarray, angle: float) -> np.ndarray:
     return transform
 
 
+## @brief Load the configured URDF chain and evaluate ordered-joint forward kinematics.
 class RarsKinematics:
     """NumPy-only FK read from the unchanged RARS01 URDF."""
 
+    ## @brief Parse the selected URDF chain and retain its movable joints and mechanical limits.
+    # @param urdf URDF file defining the selected kinematic chain.
+    # @param base_frame Root frame of the selected kinematic chain.
+    # @param tcp_frame Configured tool/TCP frame used for FK and target transforms.
+    # @throws ValueError Raised with `f'No URDF chain from {base_frame!r} to {tcp_frame!r}'`.
+    # @throws ValueError Raised with `f'Expected six movable joints, found {[j.name for j in
+    #   self.movable]}'`.
     def __init__(self, urdf: str | Path, base_frame: str, tcp_frame: str):
         root = ET.parse(str(urdf)).getroot()
         by_child: dict[str, _Joint] = {}
@@ -99,18 +130,32 @@ class RarsKinematics:
         if len(self.movable) != 6:
             raise ValueError(f"Expected six movable joints, found {[j.name for j in self.movable]}")
 
+    ## @brief Read movable joint names in the configured kinematic-chain order.
+    # @return Tuple of the six movable arm-joint names in base-to-TCP chain order.
     @property
     def joint_names(self) -> tuple[str, ...]:
         return tuple(joint.name for joint in self.movable)
 
+    ## @brief Read movable-joint lower position bounds in chain order.
+    # @return Float64 array of six lower joint-position bounds in radians and chain order.
     @property
     def lower_limits(self) -> np.ndarray:
         return np.asarray([joint.lower for joint in self.movable], dtype=np.float64)
 
+    ## @brief Read movable-joint upper position bounds in chain order.
+    # @return Float64 array of six upper joint-position bounds in radians and chain order.
     @property
     def upper_limits(self) -> np.ndarray:
         return np.asarray([joint.upper for joint in self.movable], dtype=np.float64)
 
+    ## @brief Compose the configured URDF chain for the supplied ordered joint angles.
+    # @param joint_positions Joint angles in the model configured joint order, expressed in
+    #   radians.
+    # @return Four-by-four TCP-to-base homogeneous pose with translation in metres and the
+    #   configured URDF chain orientation.
+    # @throws ValueError Raised with `f'Expected at least {len(self.movable)} joints, got
+    #   {q.size}'`.
+    # @throws ValueError Raised with `f'Unsupported joint type {joint.kind!r} for {joint.name}'`.
     def forward(self, joint_positions) -> np.ndarray:
         q = np.asarray(joint_positions, dtype=np.float64).reshape(-1)
         if q.size < len(self.movable):

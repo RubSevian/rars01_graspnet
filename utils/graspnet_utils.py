@@ -1,3 +1,5 @@
+## @file graspnet_utils.py
+# @brief GraspNet helpers that sit above camera frames and YOLO detections.
 """GraspNet helpers that sit above camera frames and YOLO detections."""
 
 from __future__ import annotations
@@ -48,6 +50,8 @@ from graspnet import GraspNet, pred_decode  # noqa: E402
 from graspnetAPI import Grasp, GraspGroup  # noqa: E402
 
 
+## @brief Collect full-scene/target grasp results and observed cloud/diagnostics for one inference
+#   frame.
 @dataclass
 class GraspNetFrameResult:
     grasps: GraspGroup
@@ -62,7 +66,14 @@ class GraspNetFrameResult:
     raw_cloud: np.ndarray
 
 
+## @brief Own the live cloud/grasp visualizer with a display-only frame transform.
 class Open3DGraspWindow:
+    ## @brief Create the observed-cloud/top-grasp visualizer and initialize its display geometry
+    #   ownership.
+    # @param title Window/status title used only by the visualization.
+    # @param top_k Maximum number of ranked grasps retained or displayed by this component.
+    # @throws RuntimeError Raised with `'Open3D is unavailable; start with --no-open3d'`.
+    # @throws RuntimeError Raised with `'Open3D visualizer window could not be created'`.
     def __init__(self, title: str, top_k: int) -> None:
         if o3d is None:
             raise RuntimeError("Open3D is unavailable; start with --no-open3d")
@@ -74,6 +85,13 @@ class Open3DGraspWindow:
         self._geometries = []
         self._initialized = False
 
+    ## @brief Replace displayed scene and NMS-filtered top grasps after applying the
+    #   visualization-only frame flip.
+    # @param cloud Observed Open3D scene point cloud copied before the visualization-only frame
+    #   flip.
+    # @param grasps Network GraspGroup copied before NMS, top-K selection and the display-only
+    #   frame transform.
+    # @details Updates stored `_geometries`, `_initialized`.
     def update(self, cloud: o3d.geometry.PointCloud, grasps: GraspGroup) -> None:
         for geom in self._geometries:
             self._vis.remove_geometry(geom, reset_bounding_box=False)
@@ -97,19 +115,30 @@ class Open3DGraspWindow:
         self._initialized = True
         self.poll()
 
+    ## @brief Service Open3D events and redraw the grasp visualization.
+    # @return `alive` with declared type bool.
     def poll(self) -> bool:
         alive = self._vis.poll_events()
         self._vis.update_renderer()
         return alive
 
+    ## @brief Release the resources owned by this component.
     def close(self) -> None:
         self._vis.destroy_window()
 
 
+## @brief Copy the underlying grasp array into an independent GraspGroup.
+# @param grasps Network GraspGroup whose underlying candidate array is copied.
+# @return Result of `GraspGroup(grasps.grasp_group_array.copy())` as GraspGroup.
 def copy_grasp_group(grasps: GraspGroup) -> GraspGroup:
     return GraspGroup(grasps.grasp_group_array.copy())
 
 
+## @brief Return the grasp set used for Open3D diagnostics.
+# @param result Frame inference result supplying the retained visualization grasp groups.
+# @param mode Explicit control/calibration mode selected before the relevant operation.
+# @return Depending on the accepted/rejected branch: `result.pre_bbox_grasps`,
+#   `result.bbox_grasps`, `result.grasps`.
 def visualization_grasps(result: GraspNetFrameResult, mode: str) -> GraspGroup:
     """Return the grasp set used for Open3D diagnostics."""
     if mode == "pre-bbox":
@@ -119,6 +148,13 @@ def visualization_grasps(result: GraspNetFrameResult, mode: str) -> GraspGroup:
     return result.grasps
 
 
+## @brief Resolve a checkpoint as absolute, project-relative or a named GraspNet checkpoint.
+# @param checkpoint GraspNet checkpoint path or checkpoint name resolved against the model/project
+#   roots.
+# @param project_root Project root used to resolve SDK, model and configuration resources.
+# @param graspnet_root Root directory of the configured GraspNet source tree and native packages.
+# @return Depending on the accepted/rejected branch: `checkpoint_path`, `project_root /
+#   checkpoint_path`, `graspnet_root / 'checkpoints' / checkpoint_path`.
 def resolve_checkpoint_path(
     checkpoint: str,
     *,
@@ -133,6 +169,13 @@ def resolve_checkpoint_path(
     return graspnet_root / "checkpoints" / checkpoint_path
 
 
+## @brief Require CUDA, construct GraspNet and load its trained checkpoint in evaluation mode.
+# @param checkpoint_path Trained GraspNet checkpoint file resolved before model construction.
+# @param num_view Number of GraspNet approach-direction views used to construct the trained
+#   network.
+# @return `net` with declared type GraspNet.
+# @throws RuntimeError Raised with `'GraspNet pointnet2 operators require CUDA, but torch.cuda is
+#   unavailable.'`.
 def build_net(checkpoint_path: str | Path, num_view: int = DEFAULT_NUM_VIEW) -> GraspNet:
     checkpoint_path = resolve_checkpoint_path(str(checkpoint_path))
     if not torch.cuda.is_available():
@@ -158,6 +201,25 @@ def build_net(checkpoint_path: str | Path, num_view: int = DEFAULT_NUM_VIEW) -> 
     return net
 
 
+## @brief Back-project observed depth and build sampled CUDA network input with optional ROI
+#   balancing.
+# @param color_bgr Color image in BGR pixel order.
+# @param depth_mm Measured depth image expressed in millimetres.
+# @param K Camera intrinsic matrix, with focal lengths/principal point expressed in pixels.
+# @param num_point Number of observed points sampled into each GraspNet inference input.
+# @param min_depth_m Min depth m in metres in the operation declared coordinate frame.
+# @param max_depth_m Max depth m in metres in the operation declared coordinate frame.
+# @param visualize Whether to allocate the optional Open3D scene representation in addition to
+#   model input.
+# @param target_mask Observed target segmentation mask in the original image grid.
+# @param mask_source Evidence label distinguishing measured segmentation from fallback mask
+#   geometry.
+# @param target_roi Measured target region and inference-input selection metadata.
+# @param sampling_diagnostics Optional mutable ROI/target-balanced sampling counts and
+#   observed-cloud bounds.
+# @return Tuple containing `end_points`, `o3d_cloud`, `cloud_masked`.
+# @throws RuntimeError Raised with `'No valid depth pixels in the configured depth range.'`.
+# @throws ValueError Raised with `'TARGET_SAMPLING_REQUIRES_SEGMENTATION'`.
 def build_end_points(
     color_bgr: np.ndarray,
     depth_mm: np.ndarray,
@@ -224,6 +286,25 @@ def build_end_points(
     return end_points, o3d_cloud, cloud_masked
 
 
+## @brief Decode GraspNet output, apply depth/width adjustments and reject observed-cloud
+#   collisions.
+# @param net Loaded CUDA GraspNet model evaluated under Torch inference/no-gradient mode.
+# @param end_points Prepared CUDA point-cloud tensor and associated colors passed to GraspNet
+#   inference.
+# @param raw_cloud Full observed metric XYZ cloud used for collision admission independently of
+#   network sampling.
+# @param collision_thresh Model-free occupied-volume collision threshold; nonpositive values
+#   disable that filter.
+# @param voxel_size Point-cloud voxel size in metres.
+# @param diagnostics Mutable diagnostic record receiving rejection/solver evidence.
+# @param minimum_grasp_depth_m Minimum grasp depth m in metres in the operation declared coordinate
+#   frame.
+# @param max_grasp_depth_m Max grasp depth m in metres in the operation declared coordinate frame.
+# @param cloud_collision Optional configured native box or URDF convex-gripper collision model and
+#   dimensions.
+# @return Tuple containing `gg`, `{'decoded': decoded_count, 'pre_collision': decoded_count,
+#   'depth_adjusted_count': changed, 'width_adjusted_count': width_changed, 'collision_removed':
+#   collision_removed, 'final': len(gg)}`.
 def infer_grasps(
     net: GraspNet,
     end_points: dict,
@@ -242,17 +323,17 @@ def infer_grasps(
     if diagnostics is not None:diagnostics["decoded_grasps"] = gg.grasp_group_array.copy()
     from rars01_graspnet.grasp_depth import apply_depth_floor
     adjusted, changed = apply_depth_floor(gg.grasp_group_array,minimum_grasp_depth_m,max_grasp_depth_m)
-    gg = GraspGroup(adjusted)
     if diagnostics is not None:diagnostics["depth_adjusted_grasps"] = adjusted.copy()
     width_changed = 0
     if cloud_collision and cloud_collision.get('model') == 'graspnet_boxes':
         from rars01_graspnet.cloud_gripper_collision import validate_options
-        from rars01_graspnet.graspnet_box_filter import prepare_candidates
+        from rars01_graspnet.graspnet_box_filter import apply_opening_inplace
         cloud_collision = validate_options(cloud_collision)
-        adjusted, width_changed = prepare_candidates(adjusted, cloud_collision)
-        gg = GraspGroup(adjusted)
+        # Depth adjustment already allocated and validated a private float64 array.
+        width_changed = apply_opening_inplace(adjusted, gg.grasp_group_array[:, 1], cloud_collision)
         if diagnostics is not None:
             diagnostics['width_adjusted_grasps'] = adjusted.copy()
+    gg = GraspGroup(adjusted)
     decoded_count = len(gg)
     collision_removed = 0
     if len(gg) > 0 and collision_thresh > 0:
@@ -281,6 +362,16 @@ def infer_grasps(
     }
 
 
+## @brief Keep positive-depth grasp centers projected inside the expanded image bounding box.
+# @param grasps Network grasp candidates whose center translations are projected into the target
+#   image box.
+# @param bbox_xyxy Target XYXY bounding box in original-image pixels.
+# @param K Camera intrinsic matrix, with focal lengths/principal point expressed in pixels.
+# @param margin_px Margin px in image pixels.
+# @param expand_ratio Bounding-box size multiplier, clamped to at least one before adding pixel
+#   margin.
+# @param image_shape Output image-grid dimensions used for clipping/restoring geometry.
+# @return Depending on the accepted/rejected branch: `grasps`, `grasps[keep]`.
 def filter_grasps_by_bbox(
     grasps: GraspGroup,
     bbox_xyxy: tuple[int, int, int, int],
@@ -322,6 +413,11 @@ def filter_grasps_by_bbox(
     return grasps[keep]
 
 
+## @brief Reject physically oversized jaw widths while admitting and clamping one float32 boundary
+#   spacing.
+# @param grasps Network grasp candidates filtered by finite nonnegative physical jaw opening.
+# @param max_width_m Max width m in metres in the operation declared coordinate frame.
+# @return Depending on the accepted/rejected branch: `grasps`, `selected`.
 def filter_grasps_by_width(grasps: GraspGroup, max_width_m: Optional[float]) -> GraspGroup:
     if max_width_m is None or len(grasps) == 0:
         return grasps
@@ -336,6 +432,11 @@ def filter_grasps_by_width(grasps: GraspGroup, max_width_m: Optional[float]) -> 
     return selected
 
 
+## @brief Keep grasps whose insertion depth does not exceed the optional metric limit.
+# @param grasps Network grasp candidates filtered by their metric insertion depths.
+# @param max_depth_m Max depth m in metres in the operation declared coordinate frame.
+# @return Depending on the accepted/rejected branch: `grasps`, `grasps[np.asarray(grasps.depths,
+#   dtype=np.float64) <= float(max_depth_m)]`.
 def filter_grasps_by_depth(grasps: GraspGroup, max_depth_m: Optional[float]) -> GraspGroup:
     if max_depth_m is None or len(grasps) == 0:
         return grasps
@@ -344,6 +445,10 @@ def filter_grasps_by_depth(grasps: GraspGroup, max_depth_m: Optional[float]) -> 
 
 
 
+## @brief Apply geometric NMS and choose the remaining highest-score grasp.
+# @param grasps Network grasp candidates ranked after geometric NMS.
+# @return `ranked[0] if len(ranked) > 0 else None` with declared type Optional[Grasp]. Returns None
+#   on the no-value branch.
 def select_best_grasp(grasps: GraspGroup) -> Optional[Grasp]:
     if len(grasps) == 0:
         return None
@@ -352,6 +457,12 @@ def select_best_grasp(grasps: GraspGroup) -> Optional[Grasp]:
     return ranked[0] if len(ranked) > 0 else None
 
 
+## @brief Choose the highest-confidence exact or substring class match from YOLO detections.
+# @param detections Normalized YOLO detection records considered for exact/substring target class
+#   matching.
+# @param target_class Requested target class, or None to use the available target-selection policy.
+# @return Result of `max(candidates, key=lambda target: target.conf)` as Optional[YoloDetection].
+#   Returns None on the no-value branch.
 def select_target(detections: list[YoloDetection], target_class: Optional[str]) -> Optional[YoloDetection]:
     if not detections:
         return None
@@ -366,12 +477,24 @@ def select_target(detections: list[YoloDetection], target_class: Optional[str]) 
     return max(candidates, key=lambda target: target.conf)
 
 
+## @brief Format the selected target identity/confidence or a target-not-found message.
+# @param selected Selected normalized YOLO target record, or None when no target matched.
+# @param target_class Requested target class, or None to use the available target-selection policy.
+# @return Depending on the accepted/rejected branch: `f'target={target_class or 'best'} not
+#   found'`, `f'target={selected.class_name} {selected.conf:.2f}'`.
 def selected_target_text(selected: Optional[YoloDetection], target_class: Optional[str]) -> str:
     if selected is None:
         return f"target={target_class or 'best'} not found"
     return f"target={selected.class_name} {selected.conf:.2f}"
 
 
+## @brief Format target selection and total detection count for the live status display.
+# @param selected Selected normalized YOLO target record, or None when no target matched.
+# @param detections All normalized YOLO detections used to report the total detection count.
+# @param target_class Requested target class, or None to use the available target-selection policy.
+# @return Depending on the accepted/rejected branch: `f'target={selected.class_name}
+#   {selected.conf:.2f} detections={len(detections)}'`, `f'target={target_class} not found
+#   detections={len(detections)}'`, `f'target not found detections={len(detections)}'`.
 def target_status_text(selected: Optional[YoloDetection], detections: list[YoloDetection], target_class: Optional[str]) -> str:
     if selected is not None:
         return f"target={selected.class_name} {selected.conf:.2f} detections={len(detections)}"
@@ -380,6 +503,13 @@ def target_status_text(selected: Optional[YoloDetection], detections: list[YoloD
     return f"target not found detections={len(detections)}"
 
 
+## @brief Draw all detection boxes and emphasize the selected target on an image copy.
+# @param frame Original BGR image copied before detection boxes and labels are overlaid.
+# @param detections Normalized YOLO detection records with original-grid boxes and confidence/class
+#   labels.
+# @param selected Selected YOLO target identity emphasized among the detection overlays, or None.
+# @param target_class Requested target class, or None to use the available target-selection policy.
+# @return `display` with declared type np.ndarray.
 def draw_detections_overlay(
     frame: np.ndarray,
     detections: list[YoloDetection],
@@ -406,6 +536,10 @@ def draw_detections_overlay(
     return display
 
 
+## @brief Project a visible best grasp center and annotate its score and jaw opening.
+# @param display Image receiving the projected best-grasp marker and annotation.
+# @param grasp Optional highest-score network grasp whose camera center is projected on the image.
+# @param K Camera intrinsic matrix, with focal lengths/principal point expressed in pixels.
 def draw_best_grasp_projection(display: np.ndarray, grasp: Optional[Grasp], K: np.ndarray) -> None:
     if grasp is None:
         return
@@ -422,6 +556,13 @@ def draw_best_grasp_projection(display: np.ndarray, grasp: Optional[Grasp], K: n
 
 
 
+## @brief Draw operator controls, target state and optional frozen-frame state on an image copy.
+# @param frame Original image copied before operator controls and status text are drawn.
+# @param status Recorded status rows or mapping used to reconstruct mission evidence.
+# @param target_status Prepared target identity/confidence or unavailable-target display text.
+# @param frozen Whether the UI is showing an inference-frozen original capture.
+# @param title Window/status title used only by the visualization.
+# @return `display` with declared type np.ndarray.
 def draw_status(
     frame: np.ndarray,
     status: str,
@@ -447,6 +588,30 @@ def draw_status(
     return display
 
 
+## @brief Infer one RGB-D scene and apply optional target, collision, width and depth filtering.
+# @param net Loaded CUDA GraspNet inference model.
+# @param color_bgr Color image in BGR pixel order.
+# @param depth_mm Measured depth image expressed in millimetres.
+# @param K Camera intrinsic matrix, with focal lengths/principal point expressed in pixels.
+# @param num_point Number of observed points sampled into each GraspNet inference input.
+# @param min_depth Minimum accepted observed camera-axis depth in metres.
+# @param max_depth Maximum accepted observed camera-axis depth in metres.
+# @param collision_thresh Model-free occupied-volume collision threshold; nonpositive values
+#   disable that filter.
+# @param voxel_size Point-cloud voxel size in metres.
+# @param yolo_model Optional loaded YOLO detector; None requests full-scene grasp inference.
+# @param yolo_opts Detector device, confidence, IoU and live-inference cadence settings.
+# @param target_class Requested target class, or None to use the available target-selection policy.
+# @param target_margin_px Target margin px in image pixels.
+# @param target_expand_ratio Bounding-box size multiplier for associating grasp centers with the
+#   selected target.
+# @param max_grasp_width_m Max grasp width m in metres in the operation declared coordinate frame.
+# @param max_grasp_depth_m Max grasp depth m in metres in the operation declared coordinate frame.
+# @param minimum_grasp_depth_m Minimum grasp depth m in metres in the operation declared coordinate
+#   frame.
+# @param cloud_collision Optional configured native box or URDF convex-gripper collision model and
+#   dimensions.
+# @return Depending on the accepted/rejected branch: `GraspNetFrameResult(...)`.
 def infer_frame(
     net: GraspNet,
     color_bgr: np.ndarray,

@@ -1,3 +1,5 @@
+## @file real_grasp_trajectory.py
+# @brief Pure 100 Hz RARS trajectory generator shared by real driver and simulation.
 """Pure 100 Hz RARS trajectory generator shared by real driver and simulation.
 
 The interpolation and duration formulas are extracted unchanged from GraspDriver.
@@ -8,6 +10,17 @@ from __future__ import annotations
 import numpy as np
 
 
+## @brief Generate minimum-jerk joint samples with duration sufficient for the configured velocity
+#   margin.
+# @param q_start Starting joint-angle configuration in radians.
+# @param q_end Ending joint-angle configuration in radians.
+# @param minimum_duration_s Lower bound on generated motion duration in seconds.
+# @param dt Control/update interval in seconds.
+# @param velocity_limits Per-joint angular-speed bounds in radians per second.
+# @return Tuple of minimum-jerk joint-angle samples in radians and the velocity-qualified motion
+#   duration in seconds.
+# @throws ValueError Raised with `'RARS01 duration, controller dt and velocity limits must be
+#   positive'`.
 def joint_motion_samples(q_start, q_end, minimum_duration_s, dt, velocity_limits):
     q_start = np.asarray(q_start, dtype=np.float64).reshape(-1)
     q_end = np.asarray(q_end, dtype=np.float64).reshape(q_start.shape)
@@ -23,6 +36,17 @@ def joint_motion_samples(q_start, q_end, minimum_duration_s, dt, velocity_limits
     return points, duration
 
 
+## @brief Allocate velocity-safe segment durations and generate minimum-jerk samples through all
+#   waypoints.
+# @param q_start Starting joint-angle configuration in radians.
+# @param waypoints Ordered prevalidated joint-angle waypoints in radians.
+# @param minimum_duration_s Lower bound on generated motion duration in seconds.
+# @param dt Control/update interval in seconds.
+# @param velocity_limits Per-joint angular-speed bounds in radians per second.
+# @return Tuple of ordered minimum-jerk waypoint samples in radians and their aggregate qualified
+#   duration in seconds.
+# @throws ValueError Raised with `'RARS01 waypoints, duration, controller dt and limits must be
+#   valid'`.
 def waypoint_motion_samples(q_start, waypoints, minimum_duration_s, dt, velocity_limits):
     q_start = np.asarray(q_start, dtype=np.float64).reshape(-1)
     q_targets = [np.asarray(point, dtype=np.float64).reshape(q_start.shape) for point in waypoints]

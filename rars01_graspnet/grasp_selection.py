@@ -1,3 +1,5 @@
+## @file grasp_selection.py
+# @brief Pure, testable costs for selecting an executable grasp candidate.
 """Pure, testable costs for selecting an executable grasp candidate."""
 
 from __future__ import annotations
@@ -5,6 +7,14 @@ from __future__ import annotations
 import numpy as np
 
 
+## @brief Fixed configured score range, or legacy min-max; never a success probability.
+# @param scores Network grasp scores normalized into a bounded quality-cost term.
+# @param config Configuration mapping governing this component; values are validated by the owning
+#   loader.
+# @return Depending on the accepted/rejected branch: `values`, `1.0 - np.clip((values - low) /
+#   (high - low), 0.0, 1.0)`, `np.full(...)`, `1.0 - (values - values.min()) / span`.
+# @throws ValueError Raised with `'invalid fixed score range'`.
+# @throws ValueError Raised with `'invalid score normalization'`.
 def normalized_grasp_costs(scores: np.ndarray, config=None) -> np.ndarray:
     """Fixed configured score range, or legacy min-max; never a success probability."""
     values = np.asarray(scores, dtype=np.float64).reshape(-1)
@@ -23,6 +33,12 @@ def normalized_grasp_costs(scores: np.ndarray, config=None) -> np.ndarray:
     return 1.0 - (values - values.min()) / span
 
 
+## @brief Maximum squared normalized distance to the centre of joint limits.
+# @param configurations Ordered arm joint configurations in radians used to measure route/limit
+#   cost.
+# @param lower Lower joint-angle bounds in radians.
+# @param upper Upper joint-angle bounds in radians.
+# @return Result of `float(np.clip(np.max(normalized * normalized), 0.0, 1.0))` as float.
 def joint_limit_cost(
     configurations: np.ndarray, lower: np.ndarray, upper: np.ndarray
 ) -> float:
@@ -35,6 +51,19 @@ def joint_limit_cost(
     return float(np.clip(np.max(normalized * normalized), 0.0, 1.0))
 
 
+## @brief Normalized accumulated joint motion for the executed configuration chain.
+# @param configurations Ordered arm joint configurations in radians used to measure route/limit
+#   cost.
+# @param lower Lower joint-angle bounds in radians.
+# @param upper Upper joint-angle bounds in radians.
+# @param normalization Positive route-motion scale used to normalize the accumulated joint-angle
+#   cost.
+# @param smooth Whether to use distance/(distance+normalization) instead of clipped linear
+#   normalization.
+# @return Bounded smooth distance/(distance+normalization) or clipped linear motion cost; zero for
+#   fewer than two configurations.
+# @throws ValueError Raised with `'motion normalization must be finite and positive'`.
+# @throws ValueError Raised with `'motion normalization must be positive'`.
 def motion_cost(
     configurations: np.ndarray,
     lower: np.ndarray,
@@ -56,6 +85,15 @@ def motion_cost(
     return float(distance / (distance + normalization) if smooth else np.clip(distance / normalization, 0.0, 1.0))
 
 
+## @brief Stable cost order preserves exhaustive filter-then-min selection.
+# @param candidates Grasp-route candidates already carrying their validation/cost evidence.
+# @param path_validator Optional admission callback for the complete candidate trajectory.
+# @param cancel_check Cancellation predicate checked during the bounded planning/inference
+#   operation.
+# @param metrics Optional mutable metrics record updated by this operation.
+# @return Lowest-cost admitted candidate in stable original tie order, or None if every candidate
+#   is rejected or the input is empty.
+# @throws ValueError Raised with `'nonfinite grasp candidate cost'`.
 def best_validated_candidate(candidates, path_validator=None, *, cancel_check=None, metrics=None):
     """Stable cost order preserves exhaustive filter-then-min selection.
 
@@ -83,6 +121,34 @@ def best_validated_candidate(candidates, path_validator=None, *, cancel_check=No
     return None
 
 
+## @brief Full-route ranking only; never replaces IK or collision admission.
+# @param chain Ordered joint-angle route in radians for explicit motion and joint-limit ranking
+#   terms.
+# @param lower Lower joint-angle bounds in radians.
+# @param upper Upper joint-angle bounds in radians.
+# @param grasp_cost Normalized grasp-quality penalty used as one explicit ranking term.
+# @param width Candidate inner-jaw opening in metres, compared with the configured hardware
+#   maximum.
+# @param max_width Maximum configured inner-jaw opening in metres.
+# @param approach Candidate approach direction in the arm base frame; a finite nonzero three-vector
+#   for directional ranking.
+# @param config Explicit candidate ranking weights, residual scales and optional geometry-cost
+#   configuration.
+# @param shape Optional qualified visible-target PCA evidence with camera-frame axis and heuristic
+#   elongation confidence.
+# @param closing_axis Candidate jaw-closing unit direction used for target-shape alignment ranking.
+# @param ik_errors Independent position/orientation residual pairs for every commanded route
+#   waypoint.
+# @param duration_s Requested trajectory or measurement duration in seconds.
+# @param center Optional qualified target-center feature carrying its bounded ranking cost.
+# @return Mapping of individual normalized ranking terms and their configured weighted total;
+#   admission is evaluated separately.
+# @throws ValueError Raised with `'invalid candidate selection weights or width reserve'`.
+# @throws ValueError Raised with `'invalid candidate approach direction'`.
+# @throws ValueError Raised with `'invalid center cost'`.
+# @throws ValueError Raised with `'invalid IK ranking errors'`.
+# @throws ValueError Raised with `'invalid ranking duration'`.
+# @throws ValueError Raised with `'invalid turn scale'`.
 def candidate_cost_terms(chain, lower, upper, grasp_cost, width, max_width, approach, config, *,
                          shape=None, closing_axis=None, ik_errors=None, duration_s=None, center=None):
     """Full-route ranking only; never replaces IK or collision admission."""

@@ -1,3 +1,5 @@
+## @file gripper_geometry.py
+# @brief Geometry of the symmetric crank-linkage gripper installed on RARS01.
 """Geometry of the symmetric crank-linkage gripper installed on RARS01."""
 from __future__ import annotations
 
@@ -7,6 +9,7 @@ from math import acos, cos, sin, sqrt
 import numpy as np
 
 
+## @brief Describe a requested/actual jaw opening, motor angle and grasp-to-End-link geometry.
 @dataclass(frozen=True)
 class GripperOpening:
     requested_width_m: float
@@ -16,9 +19,30 @@ class GripperOpening:
     T_grasp_End_link: np.ndarray
 
 
+## @brief Map linkage angle to measured-unit jaw geometry and tool/collision features.
 class RarsGripperGeometry:
     """Map inner-jaw width to motor travel using the physical linkage."""
 
+    ## @brief Validate linkage dimensions and prepare closed-angle, maximum-opening and jaw-frame
+    #   geometry.
+    # @param linkage_radius_m Linkage radius m in metres in the operation declared coordinate
+    #   frame.
+    # @param connecting_rod_length_m Connecting rod length m in metres in the operation declared
+    #   coordinate frame.
+    # @param carriage_width_m Carriage width m in metres in the operation declared coordinate
+    #   frame.
+    # @param maximum_width_m Maximum width m in metres in the operation declared coordinate frame.
+    # @param jaw_center_End_link_m Jaw center end link m in metres in the operation declared
+    #   coordinate frame.
+    # @param jaw_depth_m Jaw depth m in metres in the operation declared coordinate frame.
+    # @param jaw_height_m Jaw height m in metres in the operation declared coordinate frame.
+    # @param R_grasp_End_link Rigid-transform/rotation array using the frame direction encoded in
+    #   this argument name.
+    # @param motor_angle_limit_rad Motor angle limit rad in radians.
+    # @throws ValueError Raised with `'All gripper dimensions and limits must be positive'`.
+    # @throws ValueError Raised with `'R_grasp_End_link must be an orthonormal rotation'`.
+    # @throws ValueError Raised with `f'Linkage needs {self.maximum_angle_rad:.4f} rad for maximum
+    #   width, above motor limit {self.motor_angle_limit_rad:.4f} rad'`.
     def __init__(self, *, linkage_radius_m: float, connecting_rod_length_m: float,
                  carriage_width_m: float, maximum_width_m: float,
                  jaw_center_End_link_m, jaw_depth_m: float, jaw_height_m: float,
@@ -50,14 +74,25 @@ class RarsGripperGeometry:
                 f"above motor limit {self.motor_angle_limit_rad:.4f} rad"
             )
 
+    ## @brief Construct a linkage-geometry model from its validated configuration fields.
+    # @param config Configuration mapping governing this component; values are validated by the
+    #   owning loader.
+    # @return Result of `cls(**config)` as 'RarsGripperGeometry'.
     @classmethod
     def from_config(cls, config: dict) -> "RarsGripperGeometry":
         return cls(**config)
 
+    ## @brief Read the maximum inner-jaw opening permitted by the configured linkage.
+    # @return Configured maximum inner-jaw opening in metres.
     @property
     def maximum_width_m(self) -> float:
         return self._maximum_width_m
 
+    ## @brief Solve the linkage angle in radians for an inner-jaw opening in metres.
+    # @param width_m Requested/modelled inner-jaw opening in metres.
+    # @return Linkage angle in radians corresponding to the requested inner-jaw opening.
+    # @throws ValueError Raised with `'Gripper width cannot be negative'`.
+    # @throws ValueError Raised with `f'Width {width:.4f} m is outside the linkage workspace'`.
     def linkage_angle_for_width(self, width_m: float) -> float:
         width = float(width_m)
         if width < 0.0:
@@ -69,6 +104,12 @@ class RarsGripperGeometry:
             raise ValueError(f"Width {width:.4f} m is outside the linkage workspace")
         return acos(float(np.clip(cosine, -1.0, 1.0)))
 
+    ## @brief Convert a bounded desired jaw opening in metres to the motor angle from the closed
+    #   position.
+    # @param width_m Requested/modelled inner-jaw opening in metres.
+    # @return Motor travel angle in radians measured from the configured closed linkage state.
+    # @throws ValueError Raised with `f'Requested gripper width {width:.4f} m exceeds maximum
+    #   {self._maximum_width_m:.4f} m'`.
     def motor_angle_for_width(self, width_m: float) -> float:
         width = float(width_m)
         if width > self._maximum_width_m + 1e-9:
@@ -78,6 +119,10 @@ class RarsGripperGeometry:
             )
         return self._closed_linkage_angle_rad - self.linkage_angle_for_width(width)
 
+    ## @brief Convert a bounded motor angle in radians to the linkage's inner-jaw opening in metres.
+    # @param motor_angle_rad Motor angle rad in radians.
+    # @return Actual inner-jaw opening in metres for the bounded motor angle.
+    # @throws ValueError Raised with `'Gripper motor angle is outside configured limits'`.
     def opening_width(self, motor_angle_rad: float) -> float:
         motor_angle = float(motor_angle_rad)
         if not 0.0 <= motor_angle <= self.motor_angle_limit_rad + 1e-9:
@@ -87,6 +132,12 @@ class RarsGripperGeometry:
         x = self.radius_m * cos(theta) + sqrt(root)
         return 2.0 * x - self.carriage_width_m
 
+    ## @brief Solve a nonnegative jaw opening into its motor and conservative collision-geometry
+    #   representation.
+    # @param width_m Requested/modelled inner-jaw opening in metres.
+    # @return GripperOpening with requested/actual width in metres, motor angle in radians and
+    #   metric grasp-to-End-link geometry.
+    # @throws ValueError Raised with `'Gripper width cannot be negative'`.
     def solve_opening(self, width_m: float) -> GripperOpening:
         width = float(width_m)
         if width < 0:
@@ -94,6 +145,12 @@ class RarsGripperGeometry:
         angle = self.motor_angle_for_width(width)
         return self.opening_at_angle(angle, requested_width_m=width)
 
+    ## @brief Return jaw-center geometry for an already known motor angle.
+    # @param angle_rad Angle rad in radians.
+    # @param requested_width_m Requested width m in metres in the operation declared coordinate
+    #   frame.
+    # @return Result of `GripperOpening(requested_width, angle, actual_width,
+    #   self.jaw_center.copy(), transform)` as GripperOpening.
     def opening_at_angle(self, angle_rad: float, *,
                          requested_width_m: float | None = None) -> GripperOpening:
         """Return jaw-center geometry for an already known motor angle."""
@@ -107,6 +164,11 @@ class RarsGripperGeometry:
             requested_width, angle, actual_width, self.jaw_center.copy(), transform
         )
 
+    ## @brief Return conservative corners of both carriages in End_link.
+    # @param width_m Requested/modelled inner-jaw opening in metres.
+    # @param include_max_open Whether collision geometry must also cover the gripper's maximum
+    #   configured opening.
+    # @return Result of `np.asarray(points, dtype=np.float64)` as np.ndarray.
     def jaw_collision_points(self, width_m: float,
                              include_max_open: bool = True) -> np.ndarray:
         """Return conservative corners of both carriages in End_link."""

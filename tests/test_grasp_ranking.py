@@ -1,3 +1,5 @@
+## @file test_grasp_ranking.py
+# @brief Exercise offline regressions for grasp ranking.
 import numpy as np
 import pytest
 from rars01_graspnet.grasp_ranking import target_shape,route_time
@@ -5,12 +7,14 @@ from rars01_graspnet.grasp_selection import normalized_grasp_costs,candidate_cos
 from rars01_graspnet.real_grasp_trajectory import waypoint_motion_samples
 
 
+## @brief Verify fixed score does not depend on competing candidates.
 def test_fixed_score_does_not_depend_on_competing_candidates():
     c=dict(score_normalization='fixed',score_min=0.,score_max=1.)
     assert normalized_grasp_costs(np.array([.4,.35]),c)[0]==normalized_grasp_costs(np.array([.4,.01,.99]),c)[0]
     assert normalized_grasp_costs(np.array([.4,.4]),c).tolist()==pytest.approx([.6,.6])
 
 
+## @brief Verify shape gates and rotation invariant sign.
 def test_shape_gates_and_rotation_invariant_sign():
     d=np.full((160,220),700.);K=np.array([[400.,0,110],[0,400.,80],[0,0,1]])
     m=np.zeros(d.shape,bool);m[70:90,40:180]=True
@@ -25,6 +29,7 @@ def test_shape_gates_and_rotation_invariant_sign():
     assert target_shape(d,K,m,{})['reason']=='LOW_DEPTH_COVERAGE'
 
 
+## @brief Verify soft shape ik and turn costs do not change admission.
 def test_soft_shape_ik_and_turn_costs_do_not_change_admission():
     base=dict(weight_grasp=0.,weight_motion=0.,weight_joint=0.,weight_width=0.,weight_shape=1.)
     args=(np.array([[0.],[.2],[0.]]),np.array([-3.]),np.array([3.]),0.,.05,.1,[0,0,-1])
@@ -38,6 +43,7 @@ def test_soft_shape_ik_and_turn_costs_do_not_change_admission():
     with pytest.raises(ValueError):candidate_cost_terms(*args,c,ik_errors=[[np.nan,0.]])
 
 
+## @brief Verify route time matches stream generator and trial scaling.
 def test_route_time_matches_stream_generator_and_trial_scaling():
     robot=dict(motion=dict(minimum_duration_s=4.5,retreat_duration_s=4.5),ready_pose=dict(duration=4.5),
                rars01=dict(command_rate_hz=100,position_velocity_limits_rad_s=[.5]*6))
@@ -48,10 +54,19 @@ def test_route_time_matches_stream_generator_and_trial_scaling():
     assert route_time(q,pre,approach,retreat,robot,.25)==pytest.approx(sum(durations[:2])+4*sum(durations[2:]))
 
 
+## @brief Verify residual features follow every cartesian waypoint without solving.
 def test_residual_features_follow_every_cartesian_waypoint_without_solving():
     from rars01_graspnet.grasp_ranking import route_ik_errors
+    ## @brief Provide the synthetic `__init__`, `fk_errors` interface for grasp ranking regressions.
     class FK:
+        ## @brief Initialize test residual features follow every cartesian waypoint without
+        #   solving.FK with stored `targets`.
         def __init__(self):self.targets=[]
+        ## @brief Record each waypoint FK target and report the synthetic X-only residual.
+        # @param pose Value supplied to `np.array`.
+        # @param q Joint configuration used by the kinematic/command calculation, in the configured
+        #   joint order.
+        # @return Tuple containing `abs(pose[0] - q[0])`, `0.0`.
         def fk_errors(self,pose,q):
             self.targets.append(np.array(pose))
             return abs(pose[0]-q[0]),0.

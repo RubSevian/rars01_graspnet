@@ -1,3 +1,5 @@
+## @file test_grasp_geometry_imports.py
+# @brief Exercise planner geometry in a fresh interpreter that forbids inference imports.
 """Exercise planner geometry in a fresh interpreter that forbids inference imports."""
 import os
 from pathlib import Path
@@ -5,6 +7,7 @@ import subprocess
 import sys
 
 
+## @brief Verify cold geometry and selection do not import inference.
 def test_cold_geometry_and_selection_do_not_import_inference():
     root = Path(__file__).resolve().parents[1]
     code = r'''

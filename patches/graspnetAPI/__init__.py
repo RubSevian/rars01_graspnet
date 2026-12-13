@@ -1,3 +1,5 @@
+## @file __init__.py
+# @brief Runtime-only public API for RARS01 GraspNet inference.
 """Runtime-only public API for RARS01 GraspNet inference.
 
 The upstream package imports its full dataset evaluation stack at module import

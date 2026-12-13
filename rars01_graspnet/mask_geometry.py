@@ -1,8 +1,17 @@
+## @file mask_geometry.py
+# @brief Restore Ultralytics masks from centered letterbox to original image pixels.
 """Restore Ultralytics masks from centered letterbox to original image pixels."""
 import cv2
 import numpy as np
 
 
+## @brief Remove segmentation letterbox padding and restore a finite binary mask on the original
+#   image grid.
+# @param mask Target/selection mask aligned with the corresponding image or point grid.
+# @param image_shape Output image-grid dimensions used for clipping/restoring geometry.
+# @return Result of `(mask > 0.5).astype(np.uint8)`.
+# @throws ValueError Raised with `'Invalid segmentation mask dimensions or values'`.
+# @throws ValueError Raised with `'Empty segmentation after letterbox removal'`.
 def restore_mask(mask, image_shape):
     mask = np.asarray(mask, dtype=np.float32)
     h, w = image_shape

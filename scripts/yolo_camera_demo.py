@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file yolo_camera_demo.py
+# @brief YOLO + RGB-D preview. Does not connect to or move the robot.
 """YOLO + RGB-D preview. Does not connect to or move the robot."""
 from __future__ import annotations
 
@@ -12,6 +14,8 @@ from rars01_graspnet.config import load_config, resolve_path
 from rars01_graspnet.detection import detector_from_config, draw_detections
 
 
+## @brief Show configured YOLO detections and measured 3D centers without opening a robot
+#   connection.
 def main() -> None:
     parser = argparse.ArgumentParser(description="RARS01 YOLO RGB-D camera demo")
     parser.add_argument("--config")

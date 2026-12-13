@@ -1,3 +1,5 @@
+## @file test_ik_optimization.py
+# @brief Exercise offline regressions for ik optimization.
 from pathlib import Path
 from types import SimpleNamespace
 import numpy as np
@@ -8,6 +10,8 @@ from rars01_graspnet.real_grasp_ik import IkChecker
 
 URDF = Path(__file__).resolve().parents[2] / 'rars01_description/urdf/rars01_control.urdf'
 
+## @brief Build an IK checker around the real URDF and a synthetic six-joint feedback adapter.
+# @return Result of `IkChecker(arm)`.
 def checker():
     model = pin.buildModelFromUrdf(str(URDF))
     arm = SimpleNamespace(groups={'arm': SimpleNamespace(num_joints=6)},
@@ -16,12 +20,17 @@ def checker():
     return IkChecker(arm)
 
 
+## @brief Verify bounded analytic jacobian matches independent central difference.
 def test_bounded_analytic_jacobian_matches_independent_central_difference():
     c=checker();rng=np.random.default_rng(19);data=c._model.createData()
     scale=np.r_[np.full(3,.004),np.full(3,np.deg2rad(7.5))]
     for _ in range(64):
         q=rng.uniform(c._lower+.01,c._upper-.01)
         target=pin.SE3(pin.exp3(rng.normal(size=3)),rng.normal(size=3))
+        ## @brief Evaluate independently scaled FK residuals for central-difference Jacobian
+        #   comparison.
+        # @param x X coordinate in the function declared geometric frame.
+        # @return `np.r_[p - target.translation, pin.log3(target.rotation.T @ r)] / scale`.
         def residual(x):
             p,r,_=compute_fk(c._model,np.r_[x,0.,0.])
             return np.r_[p-target.translation,pin.log3(target.rotation.T@r)]/scale
@@ -29,6 +38,7 @@ def test_bounded_analytic_jacobian_matches_independent_central_difference():
         numeric=np.column_stack([(residual(q+np.eye(6)[j]*eps)-residual(q-np.eye(6)[j]*eps))/(2*eps) for j in range(6)])
         np.testing.assert_allclose(c._bounded_jacobian(target,q,data,scale),numeric,rtol=2e-5,atol=2e-5)
 
+## @brief Verify cache uses exact target and seed and resets.
 def test_cache_uses_exact_target_and_seed_and_resets():
     c=checker(); logs=[];c.begin_operation(logs)
     q=np.array([.2,1.,.8,-.3,.1,-.4]);p,r,_=compute_fk(c._model,np.r_[q,0.,0.])
@@ -48,8 +58,11 @@ def test_cache_uses_exact_target_and_seed_and_resets():
     c.begin_operation(logs);c.solve(*pose,reference_joints=q)
     assert not logs[-1]['cache_hit']
 
+## @brief Verify cancellation interrupts inner solver and records reason.
 def test_cancellation_interrupts_inner_solver_and_records_reason():
     c=checker();logs=[];count=0
+    ## @brief Raise mission cancellation on the third solver callback.
+    # @throws RuntimeError Raised with `'MISSION_CANCELLED'`.
     def cancel():
         nonlocal count
         count+=1
@@ -58,6 +71,7 @@ def test_cancellation_interrupts_inner_solver_and_records_reason():
     with pytest.raises(RuntimeError,match='MISSION_CANCELLED'):c.solve(2,2,2,0,0,0)
     assert count==3 and logs[-1]['reason']=='MISSION_CANCELLED'
 
+## @brief Verify stagnation preserves result without exhausting budget.
 def test_stagnation_preserves_result_without_exhausting_budget():
     c=checker();m=c._model;frame=c._end_frame_id;t=pin.SE3(np.eye(3),np.array([2.,2.,2.]))
     a=solve_ik(m,m.createData(),frame,t,np.zeros(6),IKParams(max_iter=200))
@@ -66,6 +80,7 @@ def test_stagnation_preserves_result_without_exhausting_budget():
     assert a.termination=='no_improving_step'
     np.testing.assert_array_equal(a.q,b.q)
 
+## @brief Verify rebase preserves world tcp with rotations.
 def test_rebase_preserves_world_tcp_with_rotations():
     from utils.transforms import pose6d_to_mat4,mat4_to_pose6d
     capture=pose6d_to_mat4(.1,.2,.3,.2,-.4,.6)
@@ -82,6 +97,7 @@ RECORDED_Q = np.array([-1.0262440730073026, 2.601655993756175,
                        .2699073327414773])
 
 
+## @brief Verify recorded pose acceptance uses separate fk budgets.
 def test_recorded_pose_acceptance_uses_separate_fk_budgets():
     c = checker()
     c._position_tolerance_m = .004
@@ -101,6 +117,7 @@ def test_recorded_pose_acceptance_uses_separate_fk_budgets():
     assert not c.solve(*RECORDED_POSE, reference_joints=RECORDED_Q).success
 
 
+## @brief Verify feasible intermediate pose survives later invalid iterate.
 def test_feasible_intermediate_pose_survives_later_invalid_iterate():
     from rars01_graspnet.pinocchio_math import IKResult
     c = checker()
@@ -110,6 +127,15 @@ def test_feasible_intermediate_pose_survives_later_invalid_iterate():
     bad_q = q.copy(); bad_q[0] += .8
     bad_p, bad_r, _ = compute_fk(c._model, np.r_[bad_q, 0., 0.])
 
+    ## @brief Emit a feasible iterate followed by a better-scored invalid iterate and return the
+    #   latter as failed.
+    # @param iterate_callback Callback observing each IK iterate for independent qualification or
+    #   cancellation.
+    # @param args Unused compatibility argument accepted to match the existing callback, adapter or
+    #   regression-fixture signature.
+    # @param kwargs Unused compatibility argument accepted to match the existing callback, adapter
+    #   or regression-fixture signature.
+    # @return Result of `IKResult(bad_q, False, 0.09, 2, 'no_improving_step')`.
     def solver(*args, iterate_callback, **kwargs):
         iterate_callback(q, .1, p, r)
         iterate_callback(bad_q, .09, bad_p, bad_r)
@@ -121,6 +147,8 @@ def test_feasible_intermediate_pose_survives_later_invalid_iterate():
     np.testing.assert_array_equal(result.joints, q)
 
 
+## @brief Verify solver success never overrides fk or joint checks.
+# @param failure Operand used in `failure == 'position'`, `failure == 'orientation'`.
 @pytest.mark.parametrize('failure', ['position', 'orientation', 'limit', 'nan'])
 def test_solver_success_never_overrides_fk_or_joint_checks(failure):
     from rars01_graspnet.pinocchio_math import IKResult
@@ -139,6 +167,14 @@ def test_solver_success_never_overrides_fk_or_joint_checks(failure):
     else:
         q[0] = np.nan
 
+    ## @brief Report synthetic solver success so independent FK and joint admission can be checked.
+    # @param iterate_callback Callback observing each IK iterate for independent qualification or
+    #   cancellation.
+    # @param args Unused compatibility argument accepted to match the existing callback, adapter or
+    #   regression-fixture signature.
+    # @param kwargs Unused compatibility argument accepted to match the existing callback, adapter
+    #   or regression-fixture signature.
+    # @return Result of `IKResult(q, True, 0.0, 0, 'initial_converged')`.
     def solver(*args, iterate_callback, **kwargs):
         iterate_callback(q, 0., p, r)
         return IKResult(q, True, 0., 0, 'initial_converged')
@@ -149,6 +185,7 @@ def test_solver_success_never_overrides_fk_or_joint_checks(failure):
     assert not result.success
 
 
+## @brief Verify bounded fallback completes recorded approach and retreat.
 def test_bounded_fallback_completes_recorded_approach_and_retreat():
     from rars01_graspnet.real_grasp_ik import _plan_cartesian_segment
     from utils.transforms import pose6d_to_mat4, mat4_to_pose6d
@@ -172,6 +209,7 @@ def test_bounded_fallback_completes_recorded_approach_and_retreat():
                log['orientation_error_rad'] <= np.deg2rad(10) for log in logs)
 
 
+## @brief Verify bounded fallback cancellation and strict rejection.
 def test_bounded_fallback_cancellation_and_strict_rejection():
     c = checker(); c._bounded_fallback = True
     target = c._pos_rot_to_se3(np.array(RECORDED_POSE[:3]),
@@ -179,6 +217,8 @@ def test_bounded_fallback_cancellation_and_strict_rejection():
     c._position_tolerance_m = .004; c._orientation_tolerance_rad = np.deg2rad(2)
     assert not c._solve_bounded(target, [RECORDED_Q], {'attempts': []}).success
     calls = 0
+    ## @brief Raise cancellation on the third bounded-fallback evaluation.
+    # @throws RuntimeError Raised with `'MISSION_CANCELLED'`.
     def cancel():
         nonlocal calls
         calls += 1
@@ -190,8 +230,14 @@ def test_bounded_fallback_cancellation_and_strict_rejection():
     assert calls == 3 and record['attempts'][-1]['termination'] == 'interrupted'
 
 
+## @brief Verify primary success does not run fallback.
+# @param monkeypatch Object exposing `setattr` used by this operation.
 def test_primary_success_does_not_run_fallback(monkeypatch):
     c = checker(); c._bounded_fallback = True
+    ## @brief Fail if a bounded fallback runs after the primary solver has succeeded.
+    # @param args Unused compatibility argument accepted to match the existing callback, adapter or
+    #   regression-fixture signature.
+    # @throws AssertionError Raised with `'fallback called after primary success'`.
     def unexpected(*args): raise AssertionError('fallback called after primary success')
     monkeypatch.setattr(c, '_solve_bounded', unexpected)
     q = np.array([.2, 1., .8, -.3, .1, -.4])
@@ -199,6 +245,8 @@ def test_primary_success_does_not_run_fallback(monkeypatch):
     assert c.solve(*p, *pin.rpy.matrixToRpy(r), reference_joints=q).success
 
 
+## @brief Verify bounded solver preparation is ready before first solve.
+# @param monkeypatch Object exposing `setattr` used by this operation.
 def test_bounded_solver_preparation_is_ready_before_first_solve(monkeypatch):
     import builtins
     base=checker()
@@ -208,6 +256,13 @@ def test_bounded_solver_preparation_is_ready_before_first_solve(monkeypatch):
     prepared=dict(c.solver_preparation)
     assert c.prepare_bounded_solver()==prepared
     original_import=builtins.__import__
+    ## @brief Reject a late SciPy import while allowing all other imports through the original
+    #   importer.
+    # @param name Stable identifier used in configuration lookup or diagnostics.
+    # @param args Positional arguments forwarded to original_import.
+    # @param kwargs Keyword arguments forwarded to original_import.
+    # @return Result of `original_import(name, *args, **kwargs)`.
+    # @throws AssertionError Raised with `'Late SciPy import in mission'`.
     def guarded_import(name,*args,**kwargs):
         if name=='scipy.optimize':raise AssertionError('Late SciPy import in mission')
         return original_import(name,*args,**kwargs)

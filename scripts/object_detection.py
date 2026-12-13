@@ -1,3 +1,5 @@
+## @file object_detection.py
+# @brief 3D object detection preview.
 """
 3D object detection preview.
 
@@ -31,6 +33,14 @@ from utils.ordinary_grasp import get_depth_mm
 # ==========================================
 clicked_point = {"u": -1, "v": -1}
 
+## @brief Record the image pixel selected by a left mouse click.
+# @param event OpenCV mouse event code; only a left-button press records the clicked pixel.
+# @param x Mouse event horizontal coordinate in original-image pixels.
+# @param y Mouse event vertical coordinate in original-image pixels.
+# @param flags Unused compatibility argument accepted to match the existing callback, adapter or
+#   regression-fixture signature.
+# @param param Unused compatibility argument accepted to match the existing callback, adapter or
+#   regression-fixture signature.
 def mouse_callback(event, x, y, flags, param):
     global clicked_point
     if event == cv2.EVENT_LBUTTONDOWN:
@@ -41,6 +51,8 @@ def mouse_callback(event, x, y, flags, param):
 # ==========================================
 # Main
 # ==========================================
+## @brief Show live YOLO detections and measured RGB-D click/object positions using configured
+#   vocabulary.
 def main():
     config_path  = PROJECT_ROOT / "config" / "default.yaml"
     models_dir   = PROJECT_ROOT / "models"

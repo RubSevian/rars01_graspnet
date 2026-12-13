@@ -1,3 +1,5 @@
+## @file ordinary_grasp.py
+# @brief Utilities for simple OBB/min-area-rect grasp estimation.
 """Utilities for simple OBB/min-area-rect grasp estimation."""
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ except ImportError:
     from transforms import grasp_axes_to_tcp_rotation
 
 
+## @brief Describe a central-mask grasp with measured geometry or an explicit rejection reason.
 @dataclass
 class GraspPose:
     class_name: str
@@ -34,11 +37,21 @@ class GraspPose:
     valid_depth_pixels: int
     rejected_reason: Optional[str] = None
 
+    ## @brief Require an unrejected grasp with both position and orientation available.
+    # @return Boolean result of `self.rejected_reason is None and self.position is not None and
+    #   (self.rotation is not None)`.
     @property
     def is_valid(self) -> bool:
         return self.rejected_reason is None and self.position is not None and self.rotation is not None
 
 
+## @brief Sample the median valid depth from a small window.
+# @param depth_map Original measured depth image in millimetres.
+# @param u Three-vector whose orientation is aligned with the positive Z axis.
+# @param v Vector/command values consumed by the existing transform or publishing helper.
+# @param roi_size Pixel side length of the local depth neighborhood sampled around the selected
+#   image point.
+# @return `float(np.median(valid)) if len(valid) > 0 else 0.0` with declared type float.
 def get_depth_mm(depth_map: np.ndarray, u: int, v: int, roi_size: int = 5) -> float:
     """Sample the median valid depth from a small window."""
     h, w = depth_map.shape
@@ -50,6 +63,15 @@ def get_depth_mm(depth_map: np.ndarray, u: int, v: int, roi_size: int = 5) -> fl
     return float(np.median(valid)) if len(valid) > 0 else 0.0
 
 
+## @brief Estimate a central-mask grasp for every box/oriented-box detection in the supplied
+#   results.
+# @param results Ordered model results whose box/oriented-box detections receive central-mask grasp
+#   estimates.
+# @param depth_mm Measured depth image expressed in millimetres.
+# @param K Camera intrinsic matrix, with focal lengths/principal point expressed in pixels.
+# @param depth_quantile Measured target-depth quantile, clamped into [0, 1], used for the metric
+#   grasp estimate.
+# @return `grasps` with declared type list[GraspPose].
 def estimate_grasps(
     results: list[Any],
     depth_mm: np.ndarray,
@@ -63,6 +85,11 @@ def estimate_grasps(
     return grasps
 
 
+## @brief Select the highest-confidence grasp with valid measured position and orientation.
+# @param grasps Central-mask grasp records considered after rejecting missing position/orientation
+#   geometry.
+# @return Result of `max(valid, key=lambda grasp: grasp.conf)` as Optional[GraspPose]. Returns None
+#   on the no-value branch.
 def select_best_grasp(grasps: list[GraspPose]) -> Optional[GraspPose]:
     valid = [grasp for grasp in grasps if grasp.is_valid]
     if not valid:
@@ -70,6 +97,9 @@ def select_best_grasp(grasps: list[GraspPose]) -> Optional[GraspPose]:
     return max(valid, key=lambda grasp: grasp.conf)
 
 
+## @brief Draw object geometry, selected jaw line and measured grasp result or rejection reason.
+# @param image Image array in the camera pixel grid.
+# @param grasp Central-mask grasp record whose box, jaw line, metric pose or rejection is drawn.
 def draw_grasp(image: np.ndarray, grasp: GraspPose) -> None:
     x1, y1, x2, y2 = grasp.bbox_xyxy
     color = (0, 255, 0) if grasp.is_valid else (0, 165, 255)
@@ -96,6 +126,14 @@ def draw_grasp(image: np.ndarray, grasp: GraspPose) -> None:
     cv2.putText(image, line2, (x1 + 4, y1 - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 2)
 
 
+## @brief Estimate a mask/rectangle-aligned metric grasp from observed depth and camera intrinsics.
+# @param result One model result containing the indexed oriented-box/segmentation/box detection.
+# @param index Zero-based index into the configured sequence/model slots.
+# @param depth_mm Measured depth image expressed in millimetres.
+# @param K Camera intrinsic matrix, with focal lengths/principal point expressed in pixels.
+# @param depth_quantile Measured target-depth quantile, clamped into [0, 1], used for the metric
+#   grasp estimate.
+# @return Depending on the accepted/rejected branch: `GraspPose(...)`.
 def estimate_grasp(
     result: Any,
     index: int,
@@ -220,6 +258,10 @@ def estimate_grasp(
     )
 
 
+## @brief Normalize a nonzero vector, returning no direction for a degenerate input.
+# @param vec Numeric vector to normalize; a near-zero norm produces no usable direction.
+# @return Result of `(vec / norm).astype(np.float32)` as Optional[np.ndarray]. Returns None on the
+#   no-value branch.
 def _normalize(vec: np.ndarray) -> Optional[np.ndarray]:
     norm = float(np.linalg.norm(vec))
     if norm < 1e-8:
@@ -227,10 +269,24 @@ def _normalize(vec: np.ndarray) -> Optional[np.ndarray]:
     return (vec / norm).astype(np.float32)
 
 
+## @brief Construct symmetric line endpoints around a supplied center.
+# @param center Two-component image center in pixels for symmetric jaw-line endpoints.
+# @param vec Two-component image displacement vector in pixels spanning the jaw line.
+# @return Result of `np.stack([center - 0.5 * vec, center + 0.5 * vec], axis=0).astype(np.float32)`
+#   as np.ndarray.
 def _line_from_center(center: np.ndarray, vec: np.ndarray) -> np.ndarray:
     return np.stack([center - 0.5 * vec, center + 0.5 * vec], axis=0).astype(np.float32)
 
 
+## @brief Use the mask's central cross-section to refine the short-axis grasp point.
+# @param mask Target/selection mask aligned with the corresponding image or point grid.
+# @param center Initial image-space grasp center in pixels, refined against the observed target
+#   mask.
+# @param short_dir_uv Normalized short-edge direction in image pixels defining the proposed jaw
+#   line.
+# @param long_len_px Long len px in image pixels.
+# @return Tuple containing `refined_center.astype(np.float32)`, `short_edge_points`,
+#   `float(grasp_span_px)`. Returns None on the no-value branch.
 def _refine_grasp_line_from_mask(
     mask: np.ndarray,
     center: np.ndarray,
@@ -276,6 +332,12 @@ def _refine_grasp_line_from_mask(
     return refined_center.astype(np.float32), short_edge_points, float(grasp_span_px)
 
 
+## @brief Read one optional tensor-like detection attribute row, returning None when unavailable.
+# @param container Optional model-output container exposing the requested detection attribute.
+# @param attr Optional model-output attribute name whose selected row is read.
+# @param index Zero-based index into the configured sequence/model slots.
+# @return Result of `tensor_to_numpy(values[index])` as Optional[np.ndarray]. Returns None on the
+#   no-value branch.
 def _safe_attr_row(container: Any, attr: str, index: int) -> Optional[np.ndarray]:
     values = getattr(container, attr, None)
     if values is None:
@@ -286,6 +348,12 @@ def _safe_attr_row(container: Any, attr: str, index: int) -> Optional[np.ndarray
         return None
 
 
+## @brief Normalize oriented-box corner layouts and convert normalized coordinates into image
+#   pixels.
+# @param result One model result whose indexed oriented-box polygon is normalized.
+# @param index Zero-based index into the configured sequence/model slots.
+# @return Result of `points.astype(np.float32)` as Optional[np.ndarray]. Returns None on the
+#   no-value branch.
 def _obb_points(result: Any, index: int) -> Optional[np.ndarray]:
     obb = getattr(result, "obb", None)
     if obb is None:
@@ -308,6 +376,12 @@ def _obb_points(result: Any, index: int) -> Optional[np.ndarray]:
     return points.astype(np.float32)
 
 
+## @brief Extract class, confidence and bounding bounds from oriented or axis-aligned detections.
+# @param result One model result whose indexed box/oriented-box class, confidence and bounds are
+#   extracted.
+# @param index Zero-based index into the configured sequence/model slots.
+# @return Depending on the accepted/rejected branch: `tuple(names.get(cls_id, str(cls_id)), conf,
+#   (x1, y1, x2, y2))`.
 def _detection_meta(result: Any, index: int) -> tuple[str, float, tuple[int, int, int, int]]:
     names = getattr(result, "names", {})
     obb = getattr(result, "obb", None)
@@ -334,6 +408,10 @@ def _detection_meta(result: Any, index: int) -> tuple[str, float, tuple[int, int
     return names.get(cls_id, str(cls_id)), conf, (x1, y1, x2, y2)
 
 
+## @brief Fit a minimum-area rectangle to the largest nondegenerate external mask contour.
+# @param mask Target/selection mask aligned with the corresponding image or point grid.
+# @return Result of `cv2.boxPoints(rect).astype(np.float32)` as Optional[np.ndarray]. Returns None
+#   on the no-value branch.
 def _rect_from_mask(mask: np.ndarray) -> Optional[np.ndarray]:
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if not contours:
@@ -345,6 +423,13 @@ def _rect_from_mask(mask: np.ndarray) -> Optional[np.ndarray]:
     return cv2.boxPoints(rect).astype(np.float32)
 
 
+## @brief Prefer oriented-box corners, then a segmentation rectangle, then axis-aligned box corners.
+# @param result One model result whose original mask/oriented rectangle is selected.
+# @param index Zero-based index into the configured sequence/model slots.
+# @param image_shape Output image-grid dimensions used for clipping/restoring geometry.
+# @param bbox_xyxy Fallback XYXY box in original-image pixels if neither OBB nor valid segmentation
+#   rectangle exists.
+# @return Depending on the accepted/rejected branch: `points`, `rect`, `np.array(...)`.
 def _rect_points(
     result: Any,
     index: int,
@@ -368,6 +453,13 @@ def _rect_points(
     return np.array([[x1, y1], [x2, y1], [x2, y2], [x1, y2]], dtype=np.float32)
 
 
+## @brief Restore a measured segmentation mask or rasterize its fallback detection rectangle.
+# @param result One model result whose indexed segmentation is restored or replaced by its
+#   rectangle mask.
+# @param index Zero-based index into the configured sequence/model slots.
+# @param image_shape Output image-grid dimensions used for clipping/restoring geometry.
+# @param rect_points Four ordered oriented-rectangle corners on the original image grid.
+# @return Depending on the accepted/rejected branch: `(mask > 0.5).astype(...)`, `mask`.
 def _depth_mask(result: Any, index: int, image_shape: tuple[int, int], rect_points: np.ndarray) -> np.ndarray:
     masks = getattr(result, "masks", None)
     boxes = getattr(result, "boxes", None)
@@ -382,6 +474,9 @@ def _depth_mask(result: Any, index: int, image_shape: tuple[int, int], rect_poin
     return mask
 
 
+## @brief Find the shortest rectangle edge vector and its length in pixels.
+# @param rect_points Four ordered oriented-rectangle corners on the original image grid.
+# @return Tuple containing `best_vec.astype(np.float32)`, `best_len`.
 def _short_edge(rect_points: np.ndarray) -> tuple[np.ndarray, float]:
     best_vec = rect_points[1] - rect_points[0]
     best_len = float(np.linalg.norm(best_vec))
@@ -396,6 +491,12 @@ def _short_edge(rect_points: np.ndarray) -> tuple[np.ndarray, float]:
     return best_vec.astype(np.float32), best_len
 
 
+## @brief Back-project one image point at a metric camera-axis depth.
+# @param u Three-vector whose orientation is aligned with the positive Z axis.
+# @param v Vector/command values consumed by the existing transform or publishing helper.
+# @param z_m Z m in metres in the operation declared coordinate frame.
+# @param K Camera intrinsic matrix, with focal lengths/principal point expressed in pixels.
+# @return Result of `np.array([x, y, z_m], dtype=np.float32)` as np.ndarray.
 def _backproject(u: float, v: float, z_m: float, K: np.ndarray) -> np.ndarray:
     fx, fy = float(K[0, 0]), float(K[1, 1])
     cx, cy = float(K[0, 2]), float(K[1, 2])
@@ -404,6 +505,12 @@ def _backproject(u: float, v: float, z_m: float, K: np.ndarray) -> np.ndarray:
     return np.array([x, y, z_m], dtype=np.float32)
 
 
+## @brief Convert a pixel-plane direction into a metric camera-plane vector at the given depth.
+# @param vec_uv Two-component image-plane direction converted to a metric camera-plane vector.
+# @param z_m Z m in metres in the operation declared coordinate frame.
+# @param K Camera intrinsic matrix, with focal lengths/principal point expressed in pixels.
+# @return Result of `np.array([float(vec_uv[0]) * z_m / fx, float(vec_uv[1]) * z_m / fy, 0.0],
+#   dtype=np.float32)` as np.ndarray.
 def _pixel_vec_to_3d(vec_uv: np.ndarray, z_m: float, K: np.ndarray) -> np.ndarray:
     fx, fy = max(float(K[0, 0]), 1e-6), max(float(K[1, 1]), 1e-6)
     return np.array([float(vec_uv[0]) * z_m / fx, float(vec_uv[1]) * z_m / fy, 0.0], dtype=np.float32)

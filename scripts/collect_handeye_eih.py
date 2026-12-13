@@ -1,8 +1,9 @@
+## @file collect_handeye_eih.py
+# @brief Automatic eye-in-hand calibration: RARS01, RGB-D camera and ArUco.
 """Automatic eye-in-hand calibration: RARS01, RGB-D camera and ArUco.
 
 Traverse the validated baseline set of 50 Cartesian poses using POS/VEL.
 Save samples and the camera-to-End_link transform under config/calibration.
-Manual gravity-guided motion requires a separate RARS01 implementation.
 """
 
 import os
@@ -107,7 +108,12 @@ AUTO_MARKER_STABLE_FRAMES = 4
 MIN_CALIB_SAMPLES = 5
 
 
+## @brief Start a daemon reader that transfers terminal lines and closure into a queue.
+# @param line_queue Thread-safe queue receiving terminal lines or a closure sentinel.
+# @return `t` with declared type threading.Thread.
+# @details Invokes `t.start` on the owned/configured resources.
 def make_input_thread(line_queue: queue.Queue) -> threading.Thread:
+    ## @brief Read terminal input until EOF/interruption and enqueue a closure sentinel.
     def _loop():
         while True:
             try:
@@ -126,15 +132,18 @@ def make_input_thread(line_queue: queue.Queue) -> threading.Thread:
 # ==========================================
 # Main flow.
 # ==========================================
+## @brief Collect eye-in-hand pairs through preset arm poses, then save observations and the solved
+#   calibration.
+# @details Invokes `grasp_driver.start`, `arm.disconnect` on the owned/configured resources.
+# @throws ValueError Raised with `'calibration.auto.move_duration_s must be positive'`.
+# @throws ValueError Raised with `'calibration.auto.home_duration_s and home_timeout_s must be
+#   positive'`.
+# @throws ValueError Raised with `'Only robot.backend: rars01 is supported'`.
 def main():
     parser = argparse.ArgumentParser(description="Eye-in-hand calibration data collection")
     parser.add_argument("--config", default="config/default.yaml")
     parser.add_argument("--robot-backend", choices=("rars01",), default=None)
-    parser.add_argument("--manual", action="store_true",
-                        help="unsupported: hand-guided gravity mode requires RARS01-specific implementation")
     args = parser.parse_args()
-    if args.manual:
-        parser.error("Manual gravity mode is not supported for RARS01; use automatic calibration")
 
     root = Path(__file__).resolve().parent.parent
     config_path = Path(args.config)
@@ -259,6 +268,7 @@ def main():
     else:
         print("[Hint] Non-interactive terminal detected; terminal commands are disabled")
 
+    ## @brief Print the current TCP forward-kinematics position and RPY orientation.
     def _print_fk() -> None:
         try:
             T = grasp_driver.get_tcp_pose()
@@ -270,6 +280,12 @@ def main():
         except Exception as e:
             print(f"  [Error] {e}")
 
+    ## @brief Pair a visible marker observation with measured TCP FK and retain the calibration
+    #   sample.
+    # @param cur Current marker observation, or None when no configured marker is visible.
+    # @param source Human-readable capture origin, such as a manual or preset automatic calibration
+    #   pose.
+    # @return True if qualification succeeds; False if an explicit rejection branch is reached.
     def capture_sample(cur, source: str) -> bool:
         if cur is None:
             print("  [Skip] Marker is not visible; adjust the pose and try again")
@@ -291,6 +307,11 @@ def main():
             print(f"  [Error] Failed to read TCP pose: {e}")
             return False
 
+    ## @brief Save collected observations, solve enough paired samples and replace the result only
+    #   on success.
+    # @param reason Explicit status/rejection reason retained in diagnostics.
+    # @return True if qualification succeeds; False if an explicit rejection branch is reached.
+    # @details Invokes `np.savez`, `HandEyeCalibrator.save` on the owned/configured resources.
     def compute_and_save(reason: str) -> bool:
         nonlocal result_saved
         print(f"\n[Finish] {reason}")
@@ -326,6 +347,9 @@ def main():
             print(f"[Result] [Error] Solve failed: {e}")
             return False
 
+    ## @brief Start the next reachable preset calibration pose and establish its settling/search
+    #   deadlines.
+    # @return True if qualification succeeds; False if an explicit rejection branch is reached.
     def start_next_auto_pose() -> bool:
         if not auto["enabled"] or controller is None:
             return False
@@ -368,6 +392,12 @@ def main():
         print("\n[Auto] All preset poses completed")
         return True
 
+    ## @brief Advance automatic calibration after settling, stable marker capture or marker-search
+    #   timeout.
+    # @param cur Current configured-marker observation or None, used for consecutive visibility
+    #   qualification.
+    # @return Depending on the accepted/rejected branch: `auto['finished']`,
+    #   `start_next_auto_pose(...)`, `False`.
     def tick_auto(cur) -> bool:
         if not auto["enabled"] or auto["finished"]:
             return auto["finished"]
@@ -414,6 +444,9 @@ def main():
 
         return False
 
+    ## @brief Return home first, then stop control and disconnect.
+    # @details Invokes `arm.disconnect` on the owned/configured resources.
+    # @throws RuntimeError Raised with `'RARS01 did not reach home before timeout'`.
     def safe_home_and_disconnect() -> None:
         """Return home first, then stop control and disconnect."""
         if arm is None or auto_controller_mode is None:
@@ -431,6 +464,10 @@ def main():
         except Exception:
             pass
 
+    ## @brief Handle finish/position terminal commands and treat closed input as a request to finish
+    #   calibration.
+    # @param raw Terminal line or None indicating EOF/interruption of the calibration input reader.
+    # @return True if qualification succeeds; False if an explicit rejection branch is reached.
     def handle_line(raw: str) -> bool:
         if raw is None:
             print("\n[Interrupt] Terminal input closed; stopping and trying to solve")
@@ -465,6 +502,10 @@ def main():
                 vis  = cam.draw_aruco(bgr)
                 n    = calibrator.n_samples
 
+                ## @brief Draw one status line in the calibration visualization.
+                # @param text Status text rendered on the calibration image.
+                # @param y Y coordinate in the function declared geometric frame.
+                # @param color Plot/geometry color used only for rendering.
                 def osd(text, y, color=(220, 220, 220)):
                     cv2.putText(vis, text, (10, y), cv2.FONT_HERSHEY_SIMPLEX,
                                 0.55, color, 1, cv2.LINE_AA)

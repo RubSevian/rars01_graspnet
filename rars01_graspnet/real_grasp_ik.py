@@ -1,3 +1,5 @@
+## @file real_grasp_ik.py
+# @brief Pure real-grasp IK and constant-orientation Cartesian waypoint logic.
 """Pure real-grasp IK and constant-orientation Cartesian waypoint logic.
 
 Mechanically extracted from scripts/grasp.py; no SDK or camera imports.
@@ -12,6 +14,8 @@ from typing import Any, Optional
 import numpy as np
 from utils.transforms import pose6d_to_mat4
 
+## @brief Report route IK admission with independent metric position and radian orientation
+#   residuals.
 @dataclass(frozen=True)
 class IkSolution:
     success: bool
@@ -20,7 +24,20 @@ class IkSolution:
     position_error_m: float = float("inf")
     orientation_error_rad: float = float("inf")
 
+## @brief Qualify IK branches with independent FK residuals and per-operation cache ownership.
 class IkChecker:
+    ## @brief Prepare bounded joint/FK checks, primary solver and optional fallback before route
+    #   planning.
+    # @param arm Existing arm adapter, or original arm thermal snapshot in the thermal-recording
+    #   helper.
+    # @param retry_count Maximum configured IK retry/seed attempts for this checker.
+    # @param position_tolerance_m Maximum qualified Cartesian position residual in metres.
+    # @param orientation_tolerance_rad Maximum qualified orientation residual in radians.
+    # @param bounded_fallback Whether failed primary IK may use the prepared bounded least-squares
+    #   fallback.
+    # @throws ValueError Raised with `'bounded_fallback must be boolean'`.
+    # @throws ValueError Raised with `'Hardware config missing groups.arm'`.
+    # @throws ValueError Raised with `'IK FK tolerances must be positive'`.
     def __init__(
         self,
         arm: Any,
@@ -71,6 +88,10 @@ class IkChecker:
         if bounded_fallback:
             self.prepare_bounded_solver()
 
+    ## @brief Load and exercise SciPy before mission admission, without robot IO.
+    # @return Depending on the accepted/rejected branch: `dict(...)`.
+    # @details Updates stored `_least_squares`, `solver_preparation`.
+    # @throws RuntimeError Raised with `'BOUNDED_IK_WARMUP_FAILED'`.
     def prepare_bounded_solver(self):
         """Load and exercise SciPy before mission admission, without robot IO."""
         if self._least_squares is not None:
@@ -90,14 +111,23 @@ class IkChecker:
                                        elapsed_s=time.monotonic()-started)
         return dict(self.solver_preparation)
 
+    ## @brief Copy current measured arm joint positions from the owning real driver.
+    # @return Result of `np.asarray(self._arm.get_state(request_feedback=False)[0][:self._n],
+    #   dtype=np.float64).copy()` as np.ndarray.
     def current_joints(self) -> np.ndarray:
         return np.asarray(
             self._arm.get_state(request_feedback=False)[0][:self._n], dtype=np.float64
         ).copy()
 
+    ## @brief Read the intersected URDF/SDK bounds used by every IK candidate.
+    # @return Tuple containing `self._lower.copy()`, `self._upper.copy()`.
     def joint_limits(self) -> tuple[np.ndarray, np.ndarray]:
         return self._lower.copy(), self._upper.copy()
 
+    ## @brief Return independent FK position and orientation errors for one target.
+    # @param pose6d Base-frame target pose as XYZ metres followed by RPY radians.
+    # @param joints Arm joint configuration in radians used for independent FK qualification.
+    # @return Tuple containing `position_error`, `orientation_error`.
     def fk_errors(
         self, pose6d: tuple[float, ...], joints: np.ndarray
     ) -> tuple[float, float]:
@@ -115,6 +145,12 @@ class IkChecker:
         orientation_error = float(np.arccos(cosine))
         return position_error, orientation_error
 
+    ## @brief One worker owns this checker. Never reuse a cache across operations.
+    # @param diagnostics Mutable diagnostic record receiving rejection/solver evidence.
+    # @param cancel_check Cancellation predicate checked during the bounded planning/inference
+    #   operation.
+    # @details Updates stored `diagnostics`, `cancel_check`, `context`.
+    # @details Invokes `self._cache.clear` on the owned/configured resources.
     def begin_operation(self, diagnostics, cancel_check=None):
         """One worker owns this checker. Never reuse a cache across operations."""
         self._cache.clear()
@@ -122,6 +158,18 @@ class IkChecker:
         self.cancel_check = cancel_check
         self.context = {}
 
+    ## @brief Solve one pose using the current operation cache and independently qualified
+    #   tolerances.
+    # @param x X coordinate in the function declared geometric frame.
+    # @param y Y coordinate in the function declared geometric frame.
+    # @param z Z coordinate in the function declared geometric frame.
+    # @param roll Roll angle in radians for the requested Cartesian orientation.
+    # @param pitch Pitch angle in radians for the requested Cartesian orientation.
+    # @param yaw Heading angle in radians in the associated map/vehicle frame.
+    # @param reference_joints Optional joint-angle branch reference in radians for
+    #   continuity-biased IK.
+    # @return Result of `IkSolution(result.success, result.error, result.joints.copy(),
+    #   result.position_error_m, result.orientation_error_rad)`.
     def solve(self, x, y, z, roll, pitch, yaw, reference_joints=None):
         started = time.monotonic()
         cpu_started = time.thread_time()
@@ -164,6 +212,19 @@ class IkChecker:
             if self.diagnostics is not None:
                 self.diagnostics.append(record)
 
+    ## @brief Solve and qualify one new Cartesian target from the supplied measured/reference
+    #   branch.
+    # @param x X coordinate in the function declared geometric frame.
+    # @param y Y coordinate in the function declared geometric frame.
+    # @param z Z coordinate in the function declared geometric frame.
+    # @param roll Roll angle in radians for the requested Cartesian orientation.
+    # @param pitch Pitch angle in radians for the requested Cartesian orientation.
+    # @param yaw Heading angle in radians in the associated map/vehicle frame.
+    # @param reference_joints Optional joint-angle branch reference in radians for
+    #   continuity-biased IK.
+    # @param record Mutable per-solve diagnostic record receiving primary IK and rejection
+    #   evidence.
+    # @return Depending on the accepted/rejected branch: `feasible`, `fallback`, `IkSolution(...)`.
     def _solve_uncached(
         self,
         x: float,
@@ -202,6 +263,16 @@ class IkChecker:
             feasible = None
             feasible_score = float("inf")
 
+            ## @brief Retain the best observed IK iterate satisfying independent joint, position and
+            #   rotation bounds.
+            # @param q Joint configuration used by the kinematic/command calculation, in the
+            #   configured joint order.
+            # @param error Primary solver SE(3) residual norm retained with independently feasible
+            #   iterate diagnostics.
+            # @param position Actual end-frame XYZ position in metres at the current primary-solver
+            #   iterate.
+            # @param rotation Actual end-frame rotation matrix evaluated at this primary-solver
+            #   iterate.
             def observe(q, error, position, rotation):
                 nonlocal feasible, feasible_score
                 position_error = float(np.linalg.norm(position - target.translation))
@@ -284,6 +355,16 @@ class IkChecker:
         )
 
 
+    ## @brief Derivative of [world translation error, log(R_target.T R_current)].
+    # @param target Target value/pose in the frame and model order declared by this operation.
+    # @param q Joint configuration used by the kinematic/command calculation, in the configured
+    #   joint order.
+    # @param data Matching mutable Pinocchio computation data for the analytic bounded residual
+    #   Jacobian.
+    # @param scale Per-residual normalization vector: position scales in metres and rotation scales
+    #   in radians.
+    # @return `np.vstack((pose.rotation @ local[:3], pin.Jlog3(target.rotation.T @ pose.rotation) @
+    #   local[3:])) / scale[:, None]`.
     def _bounded_jacobian(self, target, q, data, scale):
         """Derivative of [world translation error, log(R_target.T R_current)]."""
         import pinocchio as pin
@@ -296,6 +377,13 @@ class IkChecker:
         return np.vstack((pose.rotation@local[:3],
                           pin.Jlog3(target.rotation.T@pose.rotation)@local[3:]))/scale[:,None]
 
+    ## @brief Bounded, tolerance-normalized fallback; cancellation runs on every FK.
+    # @param target Target value/pose in the frame and model order declared by this operation.
+    # @param seeds Initial joint-angle candidates in radians for the bounded IK solve.
+    # @param record Mutable per-solve diagnostic record receiving bounded fallback evaluations and
+    #   residuals.
+    # @return Depending on the accepted/rejected branch: `feasible`, `best`.
+    # @throws ValueError Raised with `'NO_FINITE_IK_SEED'`.
     def _solve_bounded(self, target, seeds, record):
         """Bounded, tolerance-normalized fallback; cancellation runs on every FK.
 
@@ -322,6 +410,11 @@ class IkChecker:
             evaluations = 0
             started = time.monotonic()
 
+            ## @brief Evaluate scaled FK residuals while tracking best and independently feasible
+            #   bounded-IK iterates.
+            # @param q Joint configuration used by the kinematic/command calculation, in the
+            #   configured joint order.
+            # @return `error / scale`.
             def residual(q):
                 nonlocal best, best_score, feasible, feasible_score, evaluations
                 if self.cancel_check is not None:
@@ -375,6 +468,11 @@ class IkChecker:
         return best
 
 
+## @brief Linearly interpolate TCP position while keeping the end orientation.
+# @param start6d Starting base-frame Cartesian pose as XYZ metres and RPY radians.
+# @param end6d Ending base-frame Cartesian pose as XYZ metres and RPY radians.
+# @param alpha Interpolation fraction between the start and end Cartesian poses.
+# @return Result of `mat4_to_pose6d(T)` as tuple[float, ...].
 def _cartesian_waypoint_pose(
     start6d: tuple[float, ...], end6d: tuple[float, ...], alpha: float
 ) -> tuple[float, ...]:
@@ -388,6 +486,18 @@ def _cartesian_waypoint_pose(
     return mat4_to_pose6d(T)
 
 
+## @brief Reuse a validated IK branch only for the same Cartesian segment.
+# @param ik_checker Configured checker used to validate the reversed route with independent FK
+#   residuals.
+# @param pre6d Pregrasp base-frame pose as XYZ metres and RPY radians.
+# @param grasp6d Grasp base-frame pose as XYZ metres and RPY radians.
+# @param retreat6d Retreat base-frame pose as XYZ metres and RPY radians.
+# @param pre_joints Pregrasp arm joint configuration in radians on the validated approach branch.
+# @param approach_waypoints Already admitted outbound joint-angle waypoints in radians, in
+#   execution order.
+# @param cartesian_cfg Cartesian path step, joint-continuity and independent IK residual admission
+#   limits.
+# @return Result of `tuple(reverse)`. Returns None on the no-value branch.
 def reverse_approach_retreat(ik_checker, pre6d, grasp6d, retreat6d,
                              pre_joints, approach_waypoints, cartesian_cfg):
     """Reuse a validated IK branch only for the same Cartesian segment.
@@ -420,6 +530,17 @@ def reverse_approach_retreat(ik_checker, pre6d, grasp6d, retreat6d,
     return tuple(reverse)
 
 
+## @brief Solve a constant-orientation Cartesian segment as continuous IK points.
+# @param ik_checker Configured checker used to solve and qualify each Cartesian segment waypoint.
+# @param start6d Starting base-frame Cartesian pose as XYZ metres and RPY radians.
+# @param end6d Ending base-frame Cartesian pose as XYZ metres and RPY radians.
+# @param start_joints Initial joint-angle configuration in radians.
+# @param cartesian_cfg Cartesian path step, joint-continuity and independent IK residual admission
+#   limits.
+# @param label Human-readable operation label used in diagnostics.
+# @param verbose Whether to emit the existing human-readable operation diagnostics.
+# @return Result of `tuple(points)` as Optional[tuple[np.ndarray, ...]]. Returns None on the
+#   no-value branch.
 def _plan_cartesian_segment(
     ik_checker: IkChecker,
     start6d: tuple[float, ...],
@@ -430,6 +551,8 @@ def _plan_cartesian_segment(
     verbose: bool = True,
 ) -> Optional[tuple[np.ndarray, ...]]:
     """Solve a constant-orientation Cartesian segment as continuous IK points."""
+    ## @brief Emit the current operation diagnostic message.
+    # @param args Positional arguments forwarded to print.
     def report(*args):
         if verbose:print(*args)
     waypoint_count = int(cartesian_cfg["waypoint_count"])

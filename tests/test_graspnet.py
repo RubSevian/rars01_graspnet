@@ -1,9 +1,12 @@
+## @file test_graspnet.py
+# @brief Exercise offline regressions for graspnet.
 import numpy as np
 
 from rars01_graspnet.contracts import CameraIntrinsics, Detection2D, Header, RgbdFrame
 from rars01_graspnet.graspnet import _frame_cloud, select_target
 
 
+## @brief Verify select target prefers requested class and confidence.
 def test_select_target_prefers_requested_class_and_confidence():
     header = Header(1, "camera")
     detections = [
@@ -15,6 +18,7 @@ def test_select_target_prefers_requested_class_and_confidence():
     assert select_target(detections, "tool") is None
 
 
+## @brief Verify frame cloud uses sdk intrinsics and depth scale.
 def test_frame_cloud_uses_sdk_intrinsics_and_depth_scale():
     header = Header(1, "camera")
     intrinsics = CameraIntrinsics(

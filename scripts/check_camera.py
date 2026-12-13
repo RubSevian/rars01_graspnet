@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+## @file check_camera.py
+# @brief Check camera.
 from __future__ import annotations
 
 import argparse
@@ -10,6 +12,8 @@ from rars01_graspnet.camera import camera_from_config
 from rars01_graspnet.config import load_config
 
 
+## @brief Show aligned live RGB/depth captures, intrinsics and median measured depth until the
+#   operator exits.
 def main() -> None:
     parser = argparse.ArgumentParser(description="Check Gemini 336 RGB/depth/alignment")
     parser.add_argument("--config")

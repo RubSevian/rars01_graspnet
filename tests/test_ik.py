@@ -1,3 +1,5 @@
+## @file test_ik.py
+# @brief Exercise offline regressions for ik.
 from pathlib import Path
 
 import numpy as np
@@ -9,6 +11,9 @@ from rars01_graspnet.kinematics import RarsKinematics
 ROOT = Path(__file__).resolve().parents[2]
 
 
+## @brief Load the authored arm URDF chain used for offline kinematics tests.
+# @return Result of `RarsKinematics(ROOT / 'rars01_description/urdf/rars01_control.urdf',
+#   'base_link', 'End_link')`.
 def _kinematics():
     return RarsKinematics(
         ROOT / "rars01_description/urdf/rars01_control.urdf",
@@ -17,6 +22,7 @@ def _kinematics():
     )
 
 
+## @brief Verify pregrasp backs away along negative grasp x.
 def test_pregrasp_backs_away_along_negative_grasp_x():
     grasp = np.eye(4)
     grasp[:3, 3] = [0.4, 0.1, 0.2]
@@ -26,6 +32,7 @@ def test_pregrasp_backs_away_along_negative_grasp_x():
     np.testing.assert_allclose(pregrasp[:3, 3], [0.32, 0.1, 0.2])
 
 
+## @brief Verify tcp target accounts for external tool offset.
 def test_tcp_target_accounts_for_external_tool_offset():
     grasp_base = np.eye(4)
     grasp_base[0, 3] = 0.5
@@ -37,6 +44,7 @@ def test_tcp_target_accounts_for_external_tool_offset():
     np.testing.assert_allclose(tcp_base[:3, 3], [0.4, 0.0, 0.0])
 
 
+## @brief Verify pose ik reproduces fk target without hardware.
 def test_pose_ik_reproduces_fk_target_without_hardware():
     kinematics = _kinematics()
     expected = np.array([0.1, 1.4, 1.1, -0.5, 0.3, 0.4])

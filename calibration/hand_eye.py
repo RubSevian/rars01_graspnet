@@ -1,3 +1,5 @@
+## @file hand_eye.py
+# @brief Collect and solve paired robot/camera hand-eye calibration transforms.
 """手眼标定 — 基于 OpenCV calibrateHandEye。"""
 from __future__ import annotations
 
@@ -12,6 +14,7 @@ import numpy as np
 from rars01_graspnet.hand_eye_solver import solve_eye_in_hand
 
 
+## @brief Identify the supported eye-in-hand calibration mounting mode.
 class CalibMode(Enum):
     EYE_IN_HAND = "eye_in_hand"   # 相机在末端，随末端运动
 
@@ -25,6 +28,7 @@ _METHOD_MAP = {
 }
 
 
+## @brief Store the solved hand-eye transform, mounting mode, sample count and solver method.
 @dataclass
 class CalibResult:
     T_result: np.ndarray    # (4, 4) 手眼变换矩阵
@@ -33,12 +37,14 @@ class CalibResult:
     method: str
 
 
+## @brief Pair homogeneous gripper-to-base and marker-to-camera calibration observations.
 @dataclass
 class _Sample:
     T_gripper2base: np.ndarray   # (4, 4)
     T_marker2cam:   np.ndarray   # (4, 4)
 
 
+## @brief Retain paired transforms and solve the selected hand-eye calibration mode.
 class HandEyeCalibrator:
     """
     手眼标定器。
@@ -56,6 +62,12 @@ class HandEyeCalibrator:
         HandEyeCalibrator.save(result, "hand_eye.npz")
     """
 
+    ## @brief Select the hand-eye mounting mode and solver method and initialize paired
+    #   observations.
+    # @param mode Explicit control/calibration mode selected before the relevant operation.
+    # @param method Requested hand-eye solver name, normalized to the supported uppercase OpenCV
+    #   method.
+    # @throws ValueError Raised with `'Only eye-in-hand calibration is supported'`.
     def __init__(
         self,
         mode: CalibMode = CalibMode.EYE_IN_HAND,
@@ -67,10 +79,17 @@ class HandEyeCalibrator:
         self._method = method.upper()
         self._samples: List[_Sample] = []
 
+    ## @brief Count the paired robot/camera observations currently retained for calibration.
+    # @return Result of `len(self._samples)` as int.
     @property
     def n_samples(self) -> int:
         return len(self._samples)
 
+    ## @brief Validate and retain one synchronized gripper/base and marker/camera transform pair.
+    # @param T_gripper2base Homogeneous transform mapping gripper coordinates into base
+    #   coordinates; translation is in metres.
+    # @param T_marker2cam Homogeneous transform mapping marker coordinates into cam coordinates;
+    #   translation is in metres.
     def add_sample(
         self,
         T_gripper2base: np.ndarray,
@@ -88,6 +107,12 @@ class HandEyeCalibrator:
             T_marker2cam=np.asarray(T_marker2cam, dtype=np.float64),
         ))
 
+    ## @brief Solve the configured hand-eye model from the required number of paired samples.
+    # @param min_samples Minimum number of paired transforms required before calibration may be
+    #   solved.
+    # @return Result of `CalibResult(T_result=T, mode=self._mode.value, n_samples=self.n_samples,
+    #   method=self._method)` as CalibResult.
+    # @throws ValueError Raised with `f'样本不足：{self.n_samples} < {min_samples}，请继续采集'`.
     def calibrate(self, min_samples: int = 5) -> CalibResult:
         """
         计算手眼变换。
@@ -131,6 +156,10 @@ class HandEyeCalibrator:
             method=self._method,
         )
 
+    ## @brief Persist the calibrated transform and its metadata in an NPZ file.
+    # @param result Solved hand-eye transform and its mode, sample count and solver metadata.
+    # @param path Input/output filesystem path used by the operation.
+    # @details Invokes `np.savez` on the owned/configured resources.
     @staticmethod
     def save(result: CalibResult, path: Union[str, Path]) -> None:
         """保存标定结果为 .npz 文件。"""
@@ -144,6 +173,11 @@ class HandEyeCalibrator:
             method=np.array([result.method]),
         )
 
+    ## @brief Load a saved NPZ hand-eye result with its calibration mode metadata.
+    # @param path Input/output filesystem path used by the operation.
+    # @return Result of `CalibResult(T_result=data['T_result'], mode=str(data['mode'][0]),
+    #   n_samples=int(data['n_samples'][0]), method=str(data['method'][0]) if 'method' in data else
+    #   'TSAI')` as CalibResult.
     @staticmethod
     def load(path: Union[str, Path]) -> CalibResult:
         """从 .npz 文件加载标定结果。"""
